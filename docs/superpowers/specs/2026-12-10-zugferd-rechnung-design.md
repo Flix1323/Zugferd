@@ -158,7 +158,12 @@ Absender- und Bankdaten in der Excel (Zeile 3, Fußbereich) werden **nicht** gel
 **Positionen:**
 - Zeile mit der Spaltenüberschrift „Artikelbezeichnung“ suchen.
 - Die Spalten über ihre Überschriften zuordnen: Artikelbezeichnung, Menge, Einheit, Preis/Einheit, USt. %.
-- Darunter Zeile für Zeile lesen bis zur ersten **komplett leeren Zeile** oder einer Zeile, die mit „Zwischensumme“ beginnt.
+- Darunter Zeile für Zeile lesen bis zu einer Zeile, deren erste Zelle mit einem **Endwort** beginnt
+  (`zwischensumme`, `rechnungssumme`, `rechnungsumme`, `summe`, `gesamt`).
+- **Komplett leere Zeilen** dazwischen werden übersprungen (keine Position geht verloren).
+  Eine **teilweise** gefüllte Zeile (z. B. Bezeichnung ohne Menge) ist ein Fehler.
+- Kein Endwort bis zum Blattende → Fehler „Ende der Positionstabelle nicht gefunden“.
+- Spaltenüberschriften mit Aliasen (z. B. „Artikelbezeichnung“/„Bezeichnung“/„Beschreibung“); die Kopfzeile gilt nur, wenn in derselben Zeile auch „Menge“ steht.
 - Die Spalte „Betrag“ und der gesamte Summenblock der Excel werden **ignoriert**. Das Programm rechnet selbst (5.3).
 - Positionsnummern vergibt das Programm (1, 2, 3 …).
 

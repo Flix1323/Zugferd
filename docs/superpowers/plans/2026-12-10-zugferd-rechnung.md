@@ -29,7 +29,7 @@
 ## Review Focus
 
 1. **Formeln in Zahlenzellen** (z. B. Menge `=2*3`): Erwartet wird der berechnete Wert, nicht der Text `"=2*3"`. → Test in Task 2 (`lade mit data_only=True`; Datei ohne gespeicherten Wert → verständlicher Fehler).
-2. **Leerzeile mitten in den Positionen**, danach folgen weitere Positionen: Die Nutzerin erwartet keinen stillen Verlust von Zeilen. → Test in Task 2: Fehler „Leerzeile zwischen Positionen (Zeile N)“.
+2. **Leerzeile mitten in den Positionen** bzw. **fehlendes Tabellenende**: Die Nutzerin erwartet keinen stillen Verlust von Zeilen und kein Weiterlesen in den Summenblock. → Tests in Task 2: Leerzeile wird übersprungen; halb gefüllte Zeile und fehlendes Endwort → Fehler.
 3. **Zahlen als Text mit deutschem Komma** (`"1.000,50"`, `"19 %"`): Diese Werte sollen genauso funktionieren wie echte Zahlen. → Test in Task 2.
 4. **Rechnungsnummer oder Kundenname mit Zeichen, die im Dateinamen verboten sind** (`RE/2026/042`, `Müller & Söhne: GmbH`): Die Datei soll trotzdem gespeichert werden. → Test in Task 7 (`dateiname` ersetzt `\/:*?"<>|` durch `-`).
 5. **Excel-Datei ist gerade in Excel geöffnet** (unter Windows gesperrt): Die Nutzerin soll einen verständlichen Hinweis bekommen, keinen Absturz. → Test in Task 2: `PermissionError` → `RechnungsFehler("Datei ist geöffnet …")`.
@@ -101,7 +101,7 @@ Kunde(kundennummer: str, name: str, adresse: Adresse, ansprechpartner: str = "",
       # steuerfall: "inland" | "ausland_nicht_steuerbar"
 Position(bezeichnung: str, menge: Decimal, einheit: str, preis: Decimal, ust_satz: Decimal)
       # einheit = UN/ECE-Code, z. B. "H87"
-Rechnung(nummer: str, datum: date, leistungsdatum: date, positionen: list[Position],
+Rechnung(nummer: str, rechnungsdatum: date, leistungsdatum: date, positionen: list[Position],
          bestellnummer: str | None = None, projekt: str | None = None,
          kunden_ust_id: str | None = None, adressblock: list[str] = field(default_factory=list))
 SteuerZeile(kategorie: str, satz: Decimal | None, basis: Decimal, steuer: Decimal)
@@ -132,7 +132,7 @@ Summen(netto: Decimal, steuer: Decimal, brutto: Decimal, steuerzeilen: list[Steu
   `{"stk": "H87", "stück": "H87", "std": "HUR", "h": "HUR", "stunde": "HUR", "tag": "DAY", "kg": "KGM", "m": "MTR", "psch": "LS", "pauschal": "LS"}`
 - Stichwort-Aliase (normalisiert):
   - `nummer`: `rechnungsnummer`, `rechnungsnr`, `re-nr`
-  - `datum`: `rechnungsdatum`
+  - `rechnungsdatum`: `rechnungsdatum`
   - `leistungsdatum`: `leistungsdatum`, `lieferdatum`
   - `bestellnummer`: `bestellung`, `bestellnummer`
   - `projekt`: `projekt`
@@ -144,7 +144,8 @@ Summen(netto: Decimal, steuer: Decimal, brutto: Decimal, steuerzeilen: list[Steu
   - `einheit`
   - `preis/einheit` → preis
   - `ust. %` → ust_satz
-- Ende der Positionen: erste komplett leere Zeile **oder** Zeile, deren erste Zelle mit „zwischensumme“ beginnt.
+- Ende der Positionen: erste Zelle beginnt mit einem Endwort `("zwischensumme", "rechnungssumme", "rechnungsumme", "summe", "gesamt")`. Komplett leere Zeilen werden übersprungen; kein Endwort bis Blattende → Fehler.
+- Spalten-Aliase: `SPALTEN = {"bezeichnung": ["artikelbezeichnung", "bezeichnung", "beschreibung", "leistung"], "menge": ["menge", "anzahl"], "einheit": ["einheit", "me"], "preis": ["preis/einheit", "einzelpreis", "preis"], "ust_satz": ["ust. %", "ust %", "mwst. %", "mwst %", "ust"]}`; Kopfzeile nur, wenn dieselbe Zeile auch einen Menge-Alias enthält.
 - Adressblock: Werte aus A4:A8 (nicht leer) → `adressblock`.
 - Arbeitsmappe mit `openpyxl.load_workbook(pfad, data_only=True)` öffnen.
 
@@ -154,7 +155,7 @@ Summen(netto: Decimal, steuer: Decimal, brutto: Decimal, steuerzeilen: list[Steu
 def test_liest_kopf_und_positionen_der_vorlage(tmp_path):
     r = lese_rechnung(fuelle_vorlage(tmp_path / "r.xlsx"))
     assert r.nummer == "RE-2026-001"
-    assert r.datum == date(2026, 3, 5) and r.leistungsdatum == date(2026, 3, 5)
+    assert r.rechnungsdatum == date(2026, 3, 5) and r.leistungsdatum == date(2026, 3, 5)
     assert [p.bezeichnung for p in r.positionen] == [f"Testprodukt {i}" for i in (1, 2, 3, 4)]
     assert r.positionen[0] == Position("Testprodukt 1", Decimal("3"), "H87", Decimal("1000"), Decimal("19"))
     assert r.adressblock[0] == "Muster Kunde AG"
@@ -167,11 +168,12 @@ def test_unbekannte_einheit(tmp_path):        # Einheit "Pkt." → RechnungsFehl
 def test_negativer_preis_wird_umgedreht(tmp_path):   # (Rabatt, 1, Stk., -50, 19) → menge -1, preis 50
 def test_negative_menge_bleibt(tmp_path):            # (Rabatt, -3, Stk., 10, 19) → menge -3, preis 10
 def test_menge_und_preis_negativ(tmp_path):          # (X, -1, Stk., -10, 19) → RechnungsFehler mit "Tippfehler"
-def test_leerzeile_zwischen_positionen(tmp_path):    # Zeile 17 leer, Zeile 18 gefüllt, dann "Zwischensumme" → RechnungsFehler mit "Leerzeile"
+def test_leerzeile_zwischen_positionen_wird_uebersprungen(tmp_path):  # A, leer, B → Positionen [A, B]
+def test_halb_gefuellte_zeile_ist_fehler(tmp_path):                 # Bezeichnung ohne Menge → RechnungsFehler mit "Menge"
+def test_fehlendes_tabellenende(tmp_path):                          # kein Endwort bis Blattende → "Ende der Positionstabelle"
 def test_datei_gesperrt(tmp_path, monkeypatch):      # load_workbook wirft PermissionError → RechnungsFehler mit "geöffnet"
 ```
 
-Für die Leerzeile gilt: Nach der ersten Leerzeile wird bis „Zwischensumme“ bzw. bis 5 Zeilen weiter geschaut. Kommt dort noch eine gefüllte Zeile, ist das ein Fehler.
 
 - [ ] **Step 2:** `uv run pytest tests/test_excel_import.py -v` → alle FAIL.
 - [ ] **Step 3:** `lese_rechnung` umsetzen. Hilfsfunktionen nach Bedarf (`_normalisiere`, `_als_decimal`, `_als_datum`). Die Vorzeichenregel:
@@ -412,7 +414,7 @@ def test_viele_positionen_mehrseitig(tmp_path):        # 60 Positionen → > 1 S
   - `drucke(pfad: Path) -> None`: Windows `os.startfile(pfad, "print")`, macOS/Linux `subprocess.run(["lp", str(pfad)])`.
 
 **Festgelegte Werte:**
-- Ablage unter `archivordner / str(r.datum.year) / dateiname(r, k)`.
+- Ablage unter `archivordner / str(r.rechnungsdatum.year) / dateiname(r, k)`.
 - `archiv.csv` (Trennzeichen `;`, UTF-8 mit BOM, damit Excel Umlaute richtig zeigt). Spalten:
   `rechnungsnummer;rechnungsdatum;kunde;brutto;archiviert_am;sha256`
 - Duplikatprüfung: Die Rechnungsnummer steht schon in `archiv.csv` → `RechnungsFehler("Rechnung <nr> ist bereits archiviert")`, nichts wird geschrieben.

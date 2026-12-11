@@ -58,7 +58,7 @@ class Position:
 @dataclass
 class Rechnung:
     nummer: str
-    datum: date
+    rechnungsdatum: date
     leistungsdatum: date
     positionen: list[Position]
     bestellnummer: str | None = None

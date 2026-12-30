@@ -1,0 +1,64 @@
+# Baut die Windows-.exe auf einem Windows-Rechner von GitHub, testet sie und stellt sie zum Download bereit.
+# Ergebnis: im Lauf unter „Actions“ → Abschnitt „Artifacts“ → ZUGFeRD-Rechnung-Windows (ZIP).
+name: Windows-Programm
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:          # zusätzlich per Knopf „Run workflow“ startbar
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Abhängigkeiten installieren
+        run: uv sync --locked
+
+      - name: Mustang-Validator holen (für den echten Prüftest; Java ist auf dem Runner vorinstalliert)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force werkzeuge | Out-Null
+          Invoke-WebRequest https://github.com/ZUGFeRD/mustangproject/releases/download/core-2.27.0/Mustang-CLI-2.27.0.jar -OutFile werkzeuge/Mustang-CLI-2.27.0.jar
+
+      - name: Tests (inkl. Mustang)
+        run: uv run pytest -q -rs
+
+      - name: .exe bauen
+        # Datendateien, die PyInstaller nicht von selbst findet – jede davon ist durch den Selbsttest abgesichert:
+        #   zugferd/daten (PLZ, Länder, Schriften), facturx (XSD), fpdf (Farbprofil), stdnum (Prüfregeln, dynamisch
+        #   geladen), iso4217 (Währungen für factur-x), Metadaten von factur-x (liest beim Import die eigene Version)
+        run: >
+          uv run --with "flet-cli==1.1.4" --with "pyinstaller==6.22.3"
+          flet pack zugferd_start.py --name ZUGFeRD-Rechnung
+          --add-data "src/zugferd/daten:zugferd/daten"
+          --product-name "ZUGFeRD-Rechnung" --file-description "ZUGFeRD-Rechnungen aus Excel erzeugen"
+          --product-version "0.1.0" --file-version "0.1.0.0" -y
+          --
+          --collect-data facturx --collect-data fpdf --collect-data stdnum --collect-submodules stdnum
+          --collect-data iso4217 --copy-metadata factur-x --paths src
+
+      - name: Selbsttest der fertigen .exe
+        shell: pwsh
+        run: |
+          $lauf = Start-Process dist\ZUGFeRD-Rechnung.exe -ArgumentList "--selbsttest" -Wait -PassThru
+          Get-Content selbsttest.txt
+          if ($lauf.ExitCode -ne 0) { exit 1 }
+
+      - name: Paket zusammenstellen
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force paket | Out-Null
+          Copy-Item dist\ZUGFeRD-Rechnung.exe paket\
+          Copy-Item docs\Anleitung.html paket\
+          Copy-Item -Recurse beispieldaten paket\beispieldaten
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZUGFeRD-Rechnung-Windows
+          path: paket/
+          retention-days: 30

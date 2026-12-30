@@ -133,6 +133,11 @@ uv run python spikes/mustang_pruefung.py      # zwei Testrechnungen mit Mustang 
 | `test_konsistenz.py` | jede Angabe der eingebetteten XML steht auch sichtbar auf der PDF |
 | `test_mustang.py` | echte Prüfung mit dem Mustang-Validator (wird übersprungen ohne Java/JAR) |
 
+**Windows-.exe:** Bei jedem Push auf `main` baut GitHub Actions (`.github/workflows/windows.yml`) auf Windows:
+Tests inklusive Mustang, dann `flet pack` (PyInstaller) und ein Selbsttest der fertigen `.exe`
+(`ZUGFeRD-Rechnung.exe --selbsttest`, Exitcode 0 = alle Datendateien vorhanden). Download unter *Actions* → Lauf →
+*Artifacts*. Lokal läuft derselbe Selbsttest mit `uv run python -m zugferd.selbsttest`.
+
 **Mustang lokal:** Die JAR von [mustangproject.org](https://www.mustangproject.org/) nach `werkzeuge/` legen
 (ist in `.gitignore`). Java wird automatisch gesucht, auch das mitgelieferte von PyCharm/Android Studio.
 Die „Notices“ im Mustang-Bericht (BR-DE-…, PEPPOL-…) sind XRechnung-Regeln und betreffen uns nicht.
@@ -166,4 +171,4 @@ Festgelegte Versionen: Python 3.13, factur-x 7.10, fpdf2 2.9.0, openpyxl 3.1.5, 
 - [x] Excel einlesen, Berechnung, Stammdaten, XML, PDF, Mustang-Prüfung
 - [x] Speichern, Archivieren (8 Jahre, schreibgeschützt), Drucken, Ansehen
 - [x] Oberfläche mit Flet: Hauptfenster, Stammdaten-Editor, PLZ-/Länderdaten, helles/dunkles Design
-- [ ] Windows-Programm (.exe)
+- [x] Windows-Programm (.exe) über GitHub Actions – erster Lauf auf Windows steht aus

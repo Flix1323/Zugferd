@@ -29,6 +29,8 @@ def fuelle_vorlage(ziel: Path, kopf: dict | None = None, positionen: list[tuple]
         for zeile in range(16, 20):  # alte Positionen leeren
             for spalte in "ABCDEF":
                 ws[f"{spalte}{zeile}"] = None
+        if len(positionen) > 4:  # Vorlage hat Platz für 4 → Zeilen einfügen, Zwischensumme rutscht nach unten
+            ws.insert_rows(20, len(positionen) - 4)
         for i, (bezeichnung, menge, einheit, preis, ust) in enumerate(positionen):
             zeile = 16 + i
             ws[f"A{zeile}"], ws[f"B{zeile}"], ws[f"C{zeile}"] = bezeichnung, menge, einheit

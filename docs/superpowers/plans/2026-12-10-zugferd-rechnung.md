@@ -456,6 +456,7 @@ def test_doppelte_nummer_wird_abgelehnt(tmp_path):          # zweites archiviere
 **Festgelegtes Verhalten** (Skizze in Spec 5.1):
 - Kunde und Firma als `ft.Dropdown`. Die Firmenauswahl ist mit `einstellungen["gemerkte_firma"]` vorbelegt. Die Checkbox „merken“ speichert die Auswahl.
 - Nach Wahl der Excel: `lese_rechnung` → `finde_kunde(kunden, r.adressblock[0])` → Treffer vorauswählen. Ohne Treffer: Hinweis „Kunde nicht gefunden – bitte anlegen“. Den ＋-Knopf verdrahtest du erst in Task 10.
+- Bei jedem gewählten Kunden: `adress_abweichungen(r.adressblock, kunde)` (neu in `stammdaten.py`, mit Tests). Prüft, ob Name, Straße und „PLZ Ort“ der Stammdaten im Excel-Adressblock vorkommen (`strip().casefold()`, Reihenfolge egal). Meldungen erscheinen gelb unter dem Kunden-Dropdown; Erzeugen bleibt möglich. Die PDF und die XML nutzen immer die Stammdaten, die Excel dient nur der Kontrolle.
 - „PDF erzeugen“ ist erst aktiv, wenn Excel, Kunde und Firma gewählt sind. Jeder `RechnungsFehler` wird als rote Statuszeile angezeigt, das Programm stürzt nicht ab.
 - **Speichern unter:** `FilePicker.save_file(file_name=dateiname(...), allowed_extensions=["pdf"])` → `speichere`.
 - **Archivieren:** Ist kein Archivordner gesetzt, kommt `FilePicker.get_directory_path()` und der Pfad wird in den Einstellungen gespeichert. Danach `archiviere`.

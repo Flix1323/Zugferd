@@ -1,10 +1,22 @@
 """Rechnung → XML (factur-x) + PDF (fpdf2) → ZUGFeRD-PDF."""
-from datetime import timedelta
+import argparse
+import sys
+from datetime import date, timedelta
+from decimal import Decimal
+from pathlib import Path
 
 import facturx
+from fpdf import FPDF
 
-from zugferd.berechnung import zeilenbetrag
+from zugferd.berechnung import berechne, zeilenbetrag
+from zugferd.excel_import import lese_rechnung
 from zugferd.modell import Firma, Kunde, Rechnung, RechnungsFehler, Summen
+from zugferd.stammdaten import datenordner, lade_firmen, lade_kunden
+
+DATEN = Path(__file__).parent / "daten"
+SCHRIFT = "DejaVu"
+EINHEIT_ANZEIGE = {"H87": "Stk.", "HUR": "Std.", "DAY": "Tag", "KGM": "kg", "MTR": "m", "LS": "psch."}
+DEUTSCH = str.maketrans(",.", ".,")
 
 
 def _verkaeufer(f: Firma, ausland: bool) -> dict:
@@ -117,3 +129,194 @@ def baue_xml(r: Rechnung, k: Kunde, f: Firma, s: Summen) -> bytes:
                                     check_xsd=True, check_schematron=False)
     except Exception as fehler:
         raise RechnungsFehler(f"XML ungültig: {fehler}") from fehler
+
+
+# ---------- Sichtbare PDF ----------
+
+def _euro(betrag: Decimal) -> str:
+    """Decimal("1234.5") → "1.234,50"."""
+    return f"{betrag:,.2f}".translate(DEUTSCH)
+
+
+def _zahl(wert: Decimal) -> str:
+    """Menge/Prozent ohne unnötige Nullen: Decimal("19.00") → "19", Decimal("1000.5") → "1.000,5"."""
+    return f"{wert.normalize():,f}".translate(DEUTSCH)
+
+
+def _datum(d: date) -> str:
+    """date(2026, 3, 5) → "05.03.2026"."""
+    return f"{d:%d.%m.%Y}"
+
+
+class _RechnungsPDF(FPDF):
+    """FPDF mit PDF/A-3B, DejaVu-Schrift und Firmenfuß + Seitenzahl auf jeder Seite."""
+
+    def __init__(self, firma: Firma):
+        super().__init__(enforce_compliance="PDF/A-3B")
+        self.firma = firma
+        self.add_font(SCHRIFT, "", DATEN / "DejaVuSans.ttf")
+        self.add_font(SCHRIFT, "B", DATEN / "DejaVuSans-Bold.ttf")
+        self.set_auto_page_break(True, margin=30)
+
+    def footer(self) -> None:
+        f = self.firma
+        self.set_y(-25)
+        self.set_font(SCHRIFT, size=7)
+
+        kontakt = [f.name, f"{f.adresse.strasse}, {f.adresse.plz} {f.adresse.ort}", f.telefon, f.email, f.web]
+        self.cell(0, 4, " · ".join(t for t in kontakt if t), align="C", new_x="LMARGIN", new_y="NEXT")
+
+        rechtliches = [f"Geschäftsführer: {f.geschaeftsfuehrer}" if f.geschaeftsfuehrer else "", f.handelsregister]
+        self.cell(0, 4, " · ".join(t for t in rechtliches if t), align="C", new_x="LMARGIN", new_y="NEXT")
+
+        self.cell(0, 4, f"Seite {self.page_no()} / {{nb}}", align="R")
+
+
+def _empfaenger(pdf: FPDF, k: Kunde, f: Firma) -> None:
+    """Kleine Absenderzeile, darunter die Anschrift des Kunden."""
+    pdf.set_font(SCHRIFT, size=7)
+    pdf.cell(0, 4, f"{f.name} · {f.adresse.strasse} · {f.adresse.plz} {f.adresse.ort}",
+             new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(2)
+    pdf.set_font(SCHRIFT, size=10)
+    zeilen = [k.name, k.ansprechpartner, k.adresse.strasse, f"{k.adresse.plz} {k.adresse.ort}",
+              k.adresse.land if k.adresse.land != "DE" else ""]
+    for zeile in zeilen:
+        if zeile:
+            pdf.cell(0, 5, zeile, new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(10)
+
+
+def _kopfdaten(pdf: FPDF, r: Rechnung, k: Kunde) -> None:
+    """„Rechnung“, darunter Nr., Datum, Leistungsdatum, Projekt, Bestellung, USt-ID Kunde, „Alle Beträge in EUR“."""
+    pdf.set_font(SCHRIFT, "B", 16)
+    pdf.cell(0, 10, "Rechnung", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font(SCHRIFT, size=10)
+    kopf = [
+        ("Rechnungsnummer", r.nummer),
+        ("Rechnungsdatum", _datum(r.rechnungsdatum)),
+        ("Leistungsdatum", _datum(r.leistungsdatum)),
+        ("Projekt", r.projekt),
+        ("Bestellung", r.bestellnummer),
+        ("USt-ID Kunde", r.kunden_ust_id or k.ust_id),
+    ]
+    for name, wert in kopf:
+        if wert:
+            pdf.cell(40, 5, f"{name}:")
+            pdf.cell(0, 5, wert, new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(4)
+    pdf.cell(0, 10, "Alle Beträge in EUR", new_x="LMARGIN", new_y="NEXT")
+
+
+def _tabelle(pdf: FPDF, r: Rechnung) -> None:
+    """Pos. | Artikelbezeichnung | Menge | Einheit | Preis/Einheit | Betrag | USt. %"""
+    pdf.set_font(SCHRIFT, size=9)
+    with pdf.table(
+            col_widths=(10, 70, 18, 16, 26, 26, 14),
+            text_align=("RIGHT", "LEFT", "RIGHT", "LEFT", "RIGHT", "RIGHT", "RIGHT"),
+    ) as tabelle:
+        tabelle.row(["Pos.", "Artikelbezeichnung", "Menge", "Einheit", "Preis/Einheit", "Betrag", "USt. %"])
+        for nr, p in enumerate(r.positionen, start=1):
+            tabelle.row([
+                str(nr),
+                p.bezeichnung,
+                _zahl(p.menge),
+                EINHEIT_ANZEIGE.get(p.einheit, p.einheit),
+                _euro(p.preis),
+                _euro(zeilenbetrag(p)),
+                _zahl(p.ust_satz),
+            ])
+
+
+def _summen(pdf: FPDF, s: Summen, f: Firma) -> None:
+    """Netto, je Steuerzeile die Umsatzsteuer, Brutto; bei O der Hinweistext."""
+    def zeile(text: str, betrag: Decimal, fett: bool = False) -> None:
+        pdf.set_font(SCHRIFT, "B" if fett else "", 10)
+        pdf.cell(150, 6, text, align="R")
+        pdf.cell(0, 6, _euro(betrag), align="R", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.ln(4)
+    zeile("Nettobetrag", s.netto)
+    for z in s.steuerzeilen:
+        if z.kategorie == "O":
+            zeile("Umsatzsteuer (nicht steuerbar)", z.steuer)
+        else:
+            zeile(f"zzgl. Umsatzsteuer {_zahl(z.satz)} % von {_euro(z.basis)}", z.steuer)
+    zeile("Rechnungsbetrag ", s.brutto, fett=True)
+    if any(z.kategorie == "O" for z in s.steuerzeilen):
+        pdf.set_font(SCHRIFT, size=9)
+        pdf.multi_cell(0, 5, f.hinweis_nicht_steuerbar, new_x="LMARGIN", new_y="NEXT")
+
+
+def _zahlung(pdf: FPDF, r: Rechnung, f: Firma) -> None:
+    """Zahlungsbedingungen, fällig am, Referenz, Bank, USt-ID/Steuernummer."""
+    pdf.ln(6)
+    pdf.set_font(SCHRIFT, size=7)
+    faellig = r.rechnungsdatum + timedelta(days=f.zahlungsziel_tage)
+    bank = [
+        f"Bank: {f.bankname}" if f.bankname else "",
+        f"IBAN: {f.iban}",
+        f"BIC: {f.bic}" if f.bic else "",
+    ]
+    zeilen = [
+        f.zahlungsbedingungen,
+        f"Zahlbar bis {_datum(faellig)}",
+        f"Referenz: {r.nummer}",
+        " · ".join(t for t in bank if t),
+        f"USt-ID: {f.ust_id}" if f.ust_id else "",
+        f"Steuernummer: {f.steuernummer}" if f.steuernummer else "",
+    ]
+    for zeile in zeilen:
+        if zeile:
+            pdf.cell(0, 5, zeile, new_x="LMARGIN", new_y="NEXT")
+
+
+def baue_pdf(r: Rechnung, k: Kunde, f: Firma, s: Summen) -> bytes:
+    pdf = _RechnungsPDF(f)
+    pdf.add_page()
+    _empfaenger(pdf, k, f)  # Absenderzeile + Anschrift
+    _kopfdaten(pdf, r, k)  # „Rechnung“ + Nr./Datum/…
+    _tabelle(pdf, r)  # Positionen
+    _summen(pdf, s, f)  # Netto, Steuer, Brutto (+ Hinweis bei O)
+    _zahlung(pdf, r, f)  # Bedingungen, fällig am, Referenz, Bank, Steuer
+    return bytes(pdf.output())
+
+
+# ---------- Alles zusammen ----------
+
+def erzeuge(xlsx: Path, kunde: Kunde, firma: Firma) -> tuple[Rechnung, Summen, bytes]:
+    rechnung = lese_rechnung(xlsx)
+    summen = berechne(rechnung, kunde)
+    xml = baue_xml(rechnung, kunde, firma, summen)
+    pdf = baue_pdf(rechnung, kunde, firma, summen)
+    zugferd = facturx.generate_from_binary(pdf, xml, flavor="factur-x", level="en16931", check_xsd=True)
+    return rechnung, summen, zugferd
+
+
+def main(argv: list[str] | None = None) -> None:
+    """uv run python -m zugferd.erzeugen <xlsx> <kundennummer> <ausgabe.pdf>"""
+
+    parser = argparse.ArgumentParser(prog="zugferd", description="Erzeugt eine ZUGFeRD-Rechnung aus einer Excel-Datei.")
+    parser.add_argument("xlsx", type=Path, help="Pfad zur Excel-Rechnung")
+    parser.add_argument("kundennummer", help="Kundennummer aus den Stammdaten, z. B. K-1001")
+    parser.add_argument("ausgabe", type=Path, help="Wohin die PDF gespeichert wird")
+    args = parser.parse_args(argv)
+    ordner = datenordner()
+    kunde = next((k for k in lade_kunden(ordner) if k.kundennummer == args.kundennummer), None)
+    if kunde is None:
+        sys.exit(f"Kunde {args.kundennummer} nicht gefunden.")
+
+    firmen = lade_firmen(ordner)
+    if not firmen:
+        sys.exit("Keine Firma angelegt.")
+    try:
+        _, summen, pdf = erzeuge(args.xlsx, kunde, firmen[0])
+    except RechnungsFehler as fehler:
+        sys.exit(str(fehler))
+
+    args.ausgabe.write_bytes(pdf)
+    print(f"{args.ausgabe} geschrieben ({_euro(summen.brutto)} EUR)")
+
+
+if __name__ == "__main__":
+    main()

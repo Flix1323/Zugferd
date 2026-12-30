@@ -13,3 +13,7 @@ wheels/
 
 # PyCharm
 .idea/
+spikes/*.pdf
+spikes/*.xlsx
+/werkzeuge/
+spikes/mustang/

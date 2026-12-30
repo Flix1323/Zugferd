@@ -155,3 +155,35 @@ def test_kommandozeile_rechnungsfehler_ohne_traceback(stammdaten):
     kaputt.write_text("keine Excel-Datei")
     with pytest.raises(SystemExit, match="keine gültige Excel-Datei"):
         main([str(kaputt), "K-1001", str(stammdaten / "out.pdf")])
+
+
+# ---------- Prüfung vorher & Gegenprobe ----------
+
+def test_erzeuge_prueft_stammdaten_vorher(tmp_path):
+    kaputt = Firma("Beispiel Handels GmbH", Adresse("Beispielweg 1", "12345", ""), iban="DE02120300000000202052",
+                   ust_id="DE136695976")
+    with pytest.raises(RechnungsFehler) as fehler:
+        erzeuge(fuelle_vorlage(tmp_path / "r.xlsx"), INLAND, kaputt)
+    assert "IBAN" in str(fehler.value) and "Ort" in str(fehler.value)   # alle Meldungen auf einmal
+
+
+def test_gegenprobe_erkennt_abweichende_xml(tmp_path, monkeypatch):
+    import dataclasses
+    import zugferd.erzeugen as erzeugen
+
+    echte_baue_xml = erzeugen.baue_xml
+    monkeypatch.setattr(erzeugen, "baue_xml",
+                        lambda r, k, f, s: echte_baue_xml(dataclasses.replace(r, nummer="FALSCH"), k, f, s))
+    with pytest.raises(RechnungsFehler, match="Rechnungsnummer"):
+        erzeuge(fuelle_vorlage(tmp_path / "r.xlsx"), INLAND, FIRMA)
+
+
+def test_kommandozeile_mit_eigenem_stammdaten_ordner(tmp_path, monkeypatch):
+    monkeypatch.setattr("zugferd.erzeugen.datenordner", lambda: pytest.fail("Standardordner benutzt"))
+    ordner = tmp_path / "meine_daten"
+    ordner.mkdir()
+    speichere_firmen(ordner, [FIRMA])
+    speichere_kunden(ordner, [INLAND])
+    ausgabe = tmp_path / "out.pdf"
+    main([str(fuelle_vorlage(tmp_path / "r.xlsx")), "K-1001", str(ausgabe), "--stammdaten", str(ordner)])
+    assert ausgabe.exists()

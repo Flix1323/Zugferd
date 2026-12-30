@@ -1,6 +1,6 @@
 """firmen.json / kunden.json / einstellungen.json laden, speichern, prüfen."""
 from dataclasses import asdict
-from zugferd.modell import Kunde, Firma, Adresse
+from zugferd.modell import Kunde, Firma, Adresse, Rechnung
 import json
 import os
 from pathlib import Path
@@ -60,9 +60,20 @@ def pruefe_firma(firma: Firma, hat_auslandskunden: bool = False) -> list[str]:
 
 def pruefe_kunde(kunde: Kunde) -> list[str]:
     meldungen = _pruefe_pflichtfelder(kunde.name, kunde.adresse)
-    meldungen += _pruefe_ust_id(kunde.ust_id)
+    if kunde.steuerfall == "inland":  # Auslands-USt-ID (z. B. Schweizer UID) kommt nicht in die XML (BR-O-02)
+        meldungen += _pruefe_ust_id(kunde.ust_id)
     if kunde.steuerfall not in STEUERFAELLE:
         meldungen.append(f"Steuerfall „{kunde.steuerfall}“ ist ungültig.")
+    return meldungen
+
+
+def pruefe_vor_erzeugung(rechnung: Rechnung, kunde: Kunde, firma: Firma) -> list[str]:
+    """Alles, was vor dem Erzeugen stimmen muss – Stammdaten können seit dem Speichern veraltet sein."""
+    ausland = kunde.steuerfall == "ausland_nicht_steuerbar"
+    meldungen = pruefe_firma(firma, hat_auslandskunden=ausland)
+    meldungen += pruefe_kunde(kunde)
+    if not ausland and rechnung.kunden_ust_id and not vat.is_valid(rechnung.kunden_ust_id):
+        meldungen.append(f"USt-ID „{rechnung.kunden_ust_id}“ aus der Excel ist ungültig.")
     return meldungen
 
 

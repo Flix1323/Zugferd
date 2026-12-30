@@ -28,7 +28,7 @@ FIRMA = Firma("Beispiel Handels GmbH", Adresse("Beispielweg 1", "12345", "Beispi
               ust_id="DE136695976", steuernummer="201/113/40209", handelsregister="HRB 12345",
               geschaeftsfuehrer="Max Beispiel", zahlungsbedingungen="Zahlbar innerhalb von 14 Tagen ohne Abzug.")
 INLAND = Kunde("K-1001", "Muster Kunde AG", Adresse("Kundenstraße 15", "60311", "Frankfurt am Main"),
-               ansprechpartner="Erika Mustermann", ust_id="DE123456789")
+               ansprechpartner="Erika Mustermann", ust_id="DE123456788")
 AUSLAND = Kunde("K-2", "Swiss Client AG", Adresse("Bahnhofstrasse 1", "8001", "Zürich", "CH"),
                 steuerfall="ausland_nicht_steuerbar")
 

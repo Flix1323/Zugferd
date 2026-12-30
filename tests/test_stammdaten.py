@@ -1,6 +1,8 @@
 import json
+from datetime import date
+from decimal import Decimal
 
-from zugferd.modell import Adresse, Firma, Kunde
+from zugferd.modell import Adresse, Firma, Kunde, Position, Rechnung
 from zugferd.stammdaten import (
     datenordner,
     finde_kunde,
@@ -9,6 +11,7 @@ from zugferd.stammdaten import (
     lade_kunden,
     pruefe_firma,
     pruefe_kunde,
+    pruefe_vor_erzeugung,
     speichere_einstellungen,
     speichere_firmen,
     speichere_kunden,
@@ -127,3 +130,39 @@ def test_kunde_pflichtfelder_und_steuerfall():
     assert any("Name" in m for m in pruefe_kunde(kunde(name=" ")))
     assert any("Steuerfall" in m for m in pruefe_kunde(kunde(steuerfall="irgendwas")))
     assert any("USt-ID" in m for m in pruefe_kunde(kunde(ust_id="DE000")))
+
+
+def test_auslandskunde_mit_schweizer_uid_ist_gueltig():
+    swiss = kunde(adresse=Adresse("Bahnhofstrasse 1", "8001", "Zürich", "CH"),
+                  ust_id="CHE-109.187.365 MWST", steuerfall="ausland_nicht_steuerbar")
+    assert pruefe_kunde(swiss) == []
+
+
+# ---------- Prüfung direkt vor dem Erzeugen ----------
+
+def rechnung(**aenderungen) -> Rechnung:
+    werte = dict(nummer="RE-1", rechnungsdatum=date(2026, 3, 5), leistungsdatum=date(2026, 3, 5),
+                 positionen=[Position("X", Decimal("1"), "H87", Decimal("10"), Decimal("19"))])
+    werte.update(aenderungen)
+    return Rechnung(**werte)
+
+
+def test_vor_erzeugung_ohne_befund():
+    assert pruefe_vor_erzeugung(rechnung(), kunde(), firma()) == []
+
+
+def test_vor_erzeugung_handelsregister_nur_bei_auslandskunde():
+    swiss = kunde(adresse=Adresse("Bahnhofstrasse 1", "8001", "Zürich", "CH"), steuerfall="ausland_nicht_steuerbar")
+    assert pruefe_vor_erzeugung(rechnung(), kunde(), firma()) == []
+    assert any("Handelsregister" in m for m in pruefe_vor_erzeugung(rechnung(), swiss, firma()))
+
+
+def test_vor_erzeugung_prueft_ust_id_aus_excel():
+    meldungen = pruefe_vor_erzeugung(rechnung(kunden_ust_id="DE136695977"), kunde(), firma())
+    assert any("Excel" in m and "DE136695977" in m for m in meldungen)
+
+
+def test_vor_erzeugung_sammelt_alle_meldungen():
+    meldungen = pruefe_vor_erzeugung(rechnung(), kunde(name=""), firma(iban="DE00", adresse=Adresse("x", "1", "")))
+    for stichwort in ("IBAN", "Ort", "Name"):
+        assert any(stichwort in m for m in meldungen), stichwort

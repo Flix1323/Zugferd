@@ -6,12 +6,13 @@ from decimal import Decimal
 from pathlib import Path
 
 import facturx
+from lxml import etree
 from fpdf import FPDF
 
 from zugferd.berechnung import berechne, zeilenbetrag
 from zugferd.excel_import import lese_rechnung
 from zugferd.modell import Firma, Kunde, Rechnung, RechnungsFehler, Summen
-from zugferd.stammdaten import datenordner, lade_firmen, lade_kunden
+from zugferd.stammdaten import datenordner, lade_firmen, lade_kunden, pruefe_vor_erzeugung
 
 DATEN = Path(__file__).parent / "daten"
 SCHRIFT = "DejaVu"
@@ -284,24 +285,56 @@ def baue_pdf(r: Rechnung, k: Kunde, f: Firma, s: Summen) -> bytes:
 
 # ---------- Alles zusammen ----------
 
+def _gegenprobe(zugferd: bytes, r: Rechnung, s: Summen) -> None:
+    """Liest die XML aus der fertigen PDF zurück und vergleicht sie mit den Daten der sichtbaren Seite."""
+    _, xml = facturx.get_xml_from_pdf(zugferd, check_xsd=False)
+    baum = etree.fromstring(xml)
+    ns = facturx.get_xml_namespaces("factur-x")
+
+    def wert(xpath: str) -> str:
+        return baum.findtext(xpath, namespaces=ns)
+
+    summen = "rsm:SupplyChainTradeTransaction/ram:ApplicableHeaderTradeSettlement/" \
+             "ram:SpecifiedTradeSettlementHeaderMonetarySummation/"
+    vergleich = [
+        ("Rechnungsnummer", wert("rsm:ExchangedDocument/ram:ID"), r.nummer),
+        ("Rechnungsdatum", wert("rsm:ExchangedDocument/ram:IssueDateTime/udt:DateTimeString"),
+         f"{r.rechnungsdatum:%Y%m%d}"),
+        ("Nettobetrag", Decimal(wert(summen + "ram:TaxBasisTotalAmount")), s.netto),
+        ("Umsatzsteuer", Decimal(wert(summen + "ram:TaxTotalAmount")), s.steuer),
+        ("Rechnungsbetrag", Decimal(wert(summen + "ram:GrandTotalAmount")), s.brutto),
+        ("Anzahl Positionen", len(baum.findall(".//ram:IncludedSupplyChainTradeLineItem", ns)), len(r.positionen)),
+    ]
+    abweichungen = [f"{name}: XML {xml_wert}, PDF {pdf_wert}" for name, xml_wert, pdf_wert in vergleich
+                    if xml_wert != pdf_wert]
+    if abweichungen:
+        raise RechnungsFehler("Interner Fehler – PDF und XML stimmen nicht überein:\n" + "\n".join(abweichungen))
+
+
 def erzeuge(xlsx: Path, kunde: Kunde, firma: Firma) -> tuple[Rechnung, Summen, bytes]:
     rechnung = lese_rechnung(xlsx)
+    meldungen = pruefe_vor_erzeugung(rechnung, kunde, firma)
+    if meldungen:
+        raise RechnungsFehler("Bitte Stammdaten prüfen:\n" + "\n".join(f"– {m}" for m in meldungen))
     summen = berechne(rechnung, kunde)
     xml = baue_xml(rechnung, kunde, firma, summen)
     pdf = baue_pdf(rechnung, kunde, firma, summen)
     zugferd = facturx.generate_from_binary(pdf, xml, flavor="factur-x", level="en16931", check_xsd=True)
+    _gegenprobe(zugferd, rechnung, summen)
     return rechnung, summen, zugferd
 
 
 def main(argv: list[str] | None = None) -> None:
-    """uv run python -m zugferd.erzeugen <xlsx> <kundennummer> <ausgabe.pdf>"""
+    """uv run zugferd-erzeugen <xlsx> <kundennummer> <ausgabe.pdf> [--stammdaten ORDNER]"""
 
     parser = argparse.ArgumentParser(prog="zugferd", description="Erzeugt eine ZUGFeRD-Rechnung aus einer Excel-Datei.")
     parser.add_argument("xlsx", type=Path, help="Pfad zur Excel-Rechnung")
     parser.add_argument("kundennummer", help="Kundennummer aus den Stammdaten, z. B. K-1001")
     parser.add_argument("ausgabe", type=Path, help="Wohin die PDF gespeichert wird")
+    parser.add_argument("--stammdaten", type=Path, metavar="ORDNER",
+                        help="Ordner mit firmen.json/kunden.json (Standard: %%APPDATA%%\\ZUGFeRD bzw. ~/.zugferd)")
     args = parser.parse_args(argv)
-    ordner = datenordner()
+    ordner = args.stammdaten or datenordner()
     kunde = next((k for k in lade_kunden(ordner) if k.kundennummer == args.kundennummer), None)
     if kunde is None:
         sys.exit(f"Kunde {args.kundennummer} nicht gefunden.")

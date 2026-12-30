@@ -71,3 +71,15 @@ def drucke(pfad: Path) -> None:
             subprocess.run(["lp", str(pfad)], check=True, capture_output=True)
     except (OSError, subprocess.CalledProcessError) as fehler:
         raise RechnungsFehler(f"Drucken fehlgeschlagen: {fehler}") from fehler
+
+
+def oeffne(pfad: Path) -> None:
+    """Im Standard-PDF-Programm öffnen. Windows: os.startfile(pfad); macOS: open; Linux: xdg-open. Fehlschlag → RechnungsFehler."""
+    try:
+        if sys.platform == "win32":
+            os.startfile(pfad)
+        else:
+            programm = "open" if sys.platform == "darwin" else "xdg-open"
+            subprocess.run([programm, str(pfad)], check=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError) as fehler:
+        raise RechnungsFehler(f"Vorschau ließ sich nicht öffnen: {fehler}") from fehler

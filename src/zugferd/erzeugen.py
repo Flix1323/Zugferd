@@ -12,6 +12,7 @@ from fpdf import FPDF
 from zugferd.berechnung import berechne, zeilenbetrag
 from zugferd.excel_import import lese_rechnung
 from zugferd.modell import Firma, Kunde, Rechnung, RechnungsFehler, Summen
+from zugferd.plz import landname
 from zugferd.stammdaten import datenordner, lade_firmen, lade_kunden, pruefe_vor_erzeugung
 
 DATEN = Path(__file__).parent / "daten"
@@ -181,7 +182,7 @@ def _empfaenger(pdf: FPDF, k: Kunde, f: Firma) -> None:
     pdf.ln(2)
     pdf.set_font(SCHRIFT, size=10)
     zeilen = [k.name, k.ansprechpartner, k.adresse.strasse, f"{k.adresse.plz} {k.adresse.ort}",
-              k.adresse.land if k.adresse.land != "DE" else ""]
+              landname(k.adresse.land) if k.adresse.land != "DE" else ""]
     for zeile in zeilen:
         if zeile:
             pdf.cell(0, 5, zeile, new_x="LMARGIN", new_y="NEXT")

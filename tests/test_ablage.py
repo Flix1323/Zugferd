@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 
 import zugferd.ablage as ablage
-from zugferd.ablage import archiviere, dateiname, drucke, speichere
+from zugferd.ablage import archiviere, dateiname, drucke, oeffne, speichere
 from zugferd.modell import Adresse, Kunde, Position, Rechnung, RechnungsFehler, Summen
 
 KUNDE = Kunde("K-1001", "Muster Kunde AG", Adresse("Kundenstraße 15", "60311", "Frankfurt am Main"))
@@ -140,3 +140,32 @@ def test_drucken_fehlgeschlagen_gibt_rechnungsfehler(tmp_path, monkeypatch):
     monkeypatch.setattr(ablage.subprocess, "run", kein_drucker)
     with pytest.raises(RechnungsFehler, match="Drucken"):
         drucke(tmp_path / "r.pdf")
+
+
+# ---------- Vorschau (im Standard-PDF-Programm öffnen) ----------
+
+@pytest.mark.parametrize("plattform, programm", [("darwin", "open"), ("linux", "xdg-open")])
+def test_oeffnen_unter_macos_und_linux(tmp_path, monkeypatch, plattform, programm):
+    aufrufe = []
+    monkeypatch.setattr(ablage.sys, "platform", plattform)
+    monkeypatch.setattr(ablage.subprocess, "run", lambda befehl, **kw: aufrufe.append(befehl))
+    oeffne(tmp_path / "r.pdf")
+    assert aufrufe == [[programm, str(tmp_path / "r.pdf")]]
+
+
+def test_oeffnen_unter_windows_mit_startfile(tmp_path, monkeypatch):
+    aufrufe = []
+    monkeypatch.setattr(ablage.sys, "platform", "win32")
+    monkeypatch.setattr(ablage.os, "startfile", lambda *args: aufrufe.append(args), raising=False)
+    oeffne(tmp_path / "r.pdf")
+    assert aufrufe == [(tmp_path / "r.pdf",)]          # ohne "print" → öffnen statt drucken
+
+
+def test_oeffnen_fehlgeschlagen_gibt_rechnungsfehler(tmp_path, monkeypatch):
+    def kein_programm(befehl, **kw):
+        raise FileNotFoundError(befehl[0])
+
+    monkeypatch.setattr(ablage.sys, "platform", "linux")
+    monkeypatch.setattr(ablage.subprocess, "run", kein_programm)
+    with pytest.raises(RechnungsFehler, match="öffnen"):
+        oeffne(tmp_path / "r.pdf")

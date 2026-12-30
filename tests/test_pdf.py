@@ -114,6 +114,7 @@ def test_ausland_nicht_steuerbar(tmp_path):
     assert "Nicht im Inland steuerbare Leistung." in text
     assert "zzgl. Umsatzsteuer" not in text
     assert "125,50" in text
+    assert "Schweiz" in text                    # Ländername statt ISO-Code „CH“ in der Anschrift
 
 
 def test_viele_positionen_mehrseitig(tmp_path):

@@ -132,13 +132,18 @@ src/zugferd/
   berechnung.py      Rechnung → Summen
   stammdaten.py      JSON laden/speichern, prüfen
   erzeugen.py        XML, PDF, Zusammenfügen, Kommandozeile
-  daten/             einheiten.json, DejaVu-Schriften (+ Lizenz)
+  daten/             einheiten.json, plz.csv, laender.json, DejaVu-Schriften (+ Lizenz)
+  plz.py             PLZ → Ort, Ländernamen, Straßenvorschläge (OpenPLZ)
   ui/                Oberfläche (in Arbeit)
 beispieldaten/       rechnung_vorlage.xlsx (leere Vorlage), rechnung_beispiel.xlsx (ausgefüllt),
                      stammdaten/ (Muster-JSON), alles fiktiv
 docs/superpowers/    Design und Bauplan
 spikes/              Hilfsskripte (Vorschau, Mustang-Prüfung)
+skripte/             erzeugen plz.csv und laender.json neu
 ```
+
+**Daten Dritter:** Postleitzahlen von [GeoNames](https://www.geonames.org/) (CC BY 4.0),
+Straßenvorschläge online über [OpenPLZ API](https://www.openplzapi.org/), Schrift DejaVu (freie Lizenz).
 
 Festgelegte Versionen: Python 3.13, factur-x 7.10, fpdf2 2.9.0, openpyxl 3.1.5, flet 1.1.4.
 

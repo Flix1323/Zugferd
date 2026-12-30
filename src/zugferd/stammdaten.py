@@ -1,11 +1,15 @@
 """firmen.json / kunden.json / einstellungen.json laden, speichern, prüfen."""
-from dataclasses import asdict
-from zugferd.modell import Kunde, Firma, Adresse, Rechnung
 import json
 import os
+import re
+from dataclasses import asdict
 from pathlib import Path
+
 from stdnum import iban
 from stdnum.eu import vat
+
+from zugferd.modell import Adresse, Firma, Kunde, Rechnung, RechnungsFehler
+from zugferd.plz import laender
 
 STEUERFAELLE = {"inland", "ausland_nicht_steuerbar"}
 
@@ -60,6 +64,8 @@ def pruefe_firma(firma: Firma, hat_auslandskunden: bool = False) -> list[str]:
 
 def pruefe_kunde(kunde: Kunde) -> list[str]:
     meldungen = _pruefe_pflichtfelder(kunde.name, kunde.adresse)
+    if not kunde.kundennummer.strip():
+        meldungen.insert(0, "Kundennummer fehlt.")
     if kunde.steuerfall == "inland":  # Auslands-USt-ID (z. B. Schweizer UID) kommt nicht in die XML (BR-O-02)
         meldungen += _pruefe_ust_id(kunde.ust_id)
     if kunde.steuerfall not in STEUERFAELLE:
@@ -106,3 +112,59 @@ def lade_einstellungen(ordner: Path) -> dict:
 def finde_kunde(kunden: list[Kunde], name: str) -> Kunde | None:
     gesucht = name.strip().casefold()
     return next((k for k in kunden if k.name.strip().casefold() == gesucht), None)
+
+
+def adress_abweichungen(adressblock: list[str], kunde: Kunde) -> list[str]:
+    """Stehen Name, Straße und „PLZ Ort“ der Stammdaten im Excel-Adressblock?
+
+    Vergleich ohne Groß-/Kleinschreibung und überzählige Leerzeichen, Reihenfolge egal.
+    Leerer Adressblock → nichts zu vergleichen → [].
+    """
+
+    def norm(text: str) -> str:
+        return " ".join(text.split()).casefold()
+
+    if not adressblock:
+        return []
+    vorhanden = {norm(zeile) for zeile in adressblock}
+    pruefungen = [("Name", kunde.name), ("Straße", kunde.adresse.strasse),
+                  ("PLZ/Ort", f"{kunde.adresse.plz} {kunde.adresse.ort}")]
+    return [f"{feld} weicht ab: „{wert}“ aus den Stammdaten steht nicht im Excel-Adressblock."
+            for feld, wert in pruefungen if norm(wert) not in vorhanden]
+
+
+def aus_adressblock(adressblock: list[str]) -> Kunde:
+    """Neuen Kunden aus dem Excel-Adressblock vorbelegen (Kundennummer bleibt leer).
+
+    Die Zeile mit der PLZ wird gesucht: davor die Straße, erste Zeile der Name, dazwischen der Ansprechpartner,
+    danach das Land (deutscher Name → ISO-Code, sonst DE). Ohne PLZ-Zeile wird nur der Name übernommen.
+    """
+    zeilen = [zeile.strip() for zeile in adressblock if zeile.strip()]
+    name = zeilen[0] if zeilen else ""
+    for i, zeile in enumerate(zeilen):
+        if i >= 2 and (treffer := re.match(r"(\d{4,5})\s+(.+)", zeile)):
+            strasse = zeilen[i - 1]
+            ansprechpartner = " ".join(zeilen[1:i - 1])
+            plz, ort = treffer[1], treffer[2]
+            land = "DE"
+            if i + 1 < len(zeilen):
+                gesucht = zeilen[i + 1].casefold()
+                land = next((iso for landname, iso in laender() if landname.casefold() == gesucht), "DE")
+            return Kunde("", name, Adresse(strasse, plz, ort, land), ansprechpartner=ansprechpartner)
+    return Kunde("", name, Adresse("", "", ""))
+
+
+def uebernehme(eintraege: list, neu: Kunde | Firma, alt: Kunde | Firma | None = None) -> list:
+    """Neue Liste: alt durch neu ersetzt (gleiche Stelle) bzw. neu angehängt.
+
+    Kundennummer (Kunde) bzw. Name (Firma) muss eindeutig sein, sonst RechnungsFehler.
+    """
+
+    def schluessel(e) -> str:
+        return e.kundennummer if isinstance(e, Kunde) else e.name
+
+    if any(schluessel(e) == schluessel(neu) for e in eintraege if e is not alt):
+        raise RechnungsFehler(f"„{schluessel(neu)}“ ist schon vergeben.")
+    if alt is not None:
+        return [neu if e is alt else e for e in eintraege]
+    return [*eintraege, neu]

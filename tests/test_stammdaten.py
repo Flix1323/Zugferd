@@ -2,8 +2,12 @@ import json
 from datetime import date
 from decimal import Decimal
 
-from zugferd.modell import Adresse, Firma, Kunde, Position, Rechnung
+import pytest
+
+from zugferd.modell import Adresse, Firma, Kunde, Position, Rechnung, RechnungsFehler
 from zugferd.stammdaten import (
+    adress_abweichungen,
+    aus_adressblock,
     datenordner,
     finde_kunde,
     lade_einstellungen,
@@ -15,6 +19,7 @@ from zugferd.stammdaten import (
     speichere_einstellungen,
     speichere_firmen,
     speichere_kunden,
+    uebernehme,
 )
 
 GUELTIGE_IBAN = "DE02120300000000202051"   # offizielle Test-IBAN
@@ -130,6 +135,7 @@ def test_kunde_pflichtfelder_und_steuerfall():
     assert any("Name" in m for m in pruefe_kunde(kunde(name=" ")))
     assert any("Steuerfall" in m for m in pruefe_kunde(kunde(steuerfall="irgendwas")))
     assert any("USt-ID" in m for m in pruefe_kunde(kunde(ust_id="DE000")))
+    assert any("Kundennummer" in m for m in pruefe_kunde(kunde(kundennummer=" ")))
 
 
 def test_auslandskunde_mit_schweizer_uid_ist_gueltig():
@@ -166,3 +172,111 @@ def test_vor_erzeugung_sammelt_alle_meldungen():
     meldungen = pruefe_vor_erzeugung(rechnung(), kunde(name=""), firma(iban="DE00", adresse=Adresse("x", "1", "")))
     for stichwort in ("IBAN", "Ort", "Name"):
         assert any(stichwort in m for m in meldungen), stichwort
+
+
+
+# ---------- Excel-Adressblock gegen Stammdaten ----------
+
+ADRESSBLOCK = ["Müller & Söhne GmbH", "Erika Mustermann", "Kundenstraße 15", "60311 Frankfurt am Main", "Deutschland"]
+
+
+def test_adresse_passt():
+    assert adress_abweichungen(ADRESSBLOCK, kunde()) == []
+
+
+def test_reihenfolge_und_fehlender_ansprechpartner_egal():
+    block = ["Müller & Söhne GmbH", "60311 Frankfurt am Main", "Kundenstraße 15"]
+    assert adress_abweichungen(block, kunde()) == []
+
+
+def test_gross_klein_und_leerzeichen_egal():
+    block = ["  MÜLLER & SÖHNE GMBH ", "kundenstraße 15", "60311  Frankfurt am Main"]   # doppeltes Leerzeichen
+    assert adress_abweichungen(block, kunde()) == []
+
+
+def test_andere_strasse_wird_gemeldet():
+    block = ["Müller & Söhne GmbH", "Neue Straße 3", "60311 Frankfurt am Main"]
+    meldungen = adress_abweichungen(block, kunde())
+    assert len(meldungen) == 1
+    assert "Straße" in meldungen[0] and "Kundenstraße 15" in meldungen[0]
+
+
+def test_andere_plz_und_name_werden_gemeldet():
+    block = ["Müller GmbH", "Kundenstraße 15", "60313 Frankfurt am Main"]
+    meldungen = adress_abweichungen(block, kunde())
+    assert any("Name" in m for m in meldungen)
+    assert any("PLZ" in m for m in meldungen)
+
+
+def test_leerer_adressblock_gibt_keine_meldung():
+    assert adress_abweichungen([], kunde()) == []
+
+
+
+# ---------- Neuer Kunde aus dem Excel-Adressblock ----------
+
+def test_aus_adressblock_vollstaendig():
+    k = aus_adressblock(["Muster Kunde AG", "Erika Mustermann", "Kundenstraße 15", "60311 Frankfurt am Main", "Deutschland"])
+    assert (k.name, k.ansprechpartner, k.kundennummer) == ("Muster Kunde AG", "Erika Mustermann", "")
+    assert k.adresse == Adresse("Kundenstraße 15", "60311", "Frankfurt am Main", "DE")
+
+
+def test_aus_adressblock_ohne_ansprechpartner_und_land():
+    k = aus_adressblock(["Muster Kunde AG", "Kundenstraße 15", "60311 Frankfurt am Main"])
+    assert (k.name, k.ansprechpartner) == ("Muster Kunde AG", "")
+    assert k.adresse == Adresse("Kundenstraße 15", "60311", "Frankfurt am Main", "DE")
+
+
+def test_aus_adressblock_ausland():
+    k = aus_adressblock(["Swiss Client AG", "Bahnhofstrasse 1", "8001 Zürich", "Schweiz"])
+    assert k.adresse == Adresse("Bahnhofstrasse 1", "8001", "Zürich", "CH")
+
+
+def test_aus_adressblock_land_gross_klein_egal():
+    assert aus_adressblock(["A", "Ring 1", "1010 Wien", " ÖSTERREICH "]).adresse.land == "AT"
+
+
+def test_aus_adressblock_ohne_plz_zeile():
+    k = aus_adressblock(["Irgendwer GmbH", "irgendwo"])
+    assert k.name == "Irgendwer GmbH"
+    assert k.adresse == Adresse("", "", "", "DE")       # nur der Name lässt sich sicher übernehmen
+
+
+def test_aus_adressblock_leer():
+    k = aus_adressblock([])
+    assert k.name == "" and k.adresse == Adresse("", "", "", "DE")
+
+
+# ---------- Gespeicherten Eintrag in die Liste übernehmen ----------
+
+def test_uebernehme_neu_wird_angehaengt():
+    alt = [kunde(), kunde(kundennummer="K-2")]
+    neu = kunde(kundennummer="K-3")
+    assert uebernehme(alt, neu) == [alt[0], alt[1], neu]
+    assert len(alt) == 2                                   # Original bleibt unverändert
+
+
+def test_uebernehme_bearbeitet_an_derselben_stelle():
+    liste = [kunde(), kunde(kundennummer="K-2", name="Alt GmbH"), kunde(kundennummer="K-3")]
+    geaendert = kunde(kundennummer="K-2", name="Neu GmbH")
+    assert [k.name for k in uebernehme(liste, geaendert, alt=liste[1])] == [liste[0].name, "Neu GmbH", liste[2].name]
+
+
+def test_uebernehme_kundennummer_darf_beim_bearbeiten_wechseln():
+    liste = [kunde(kundennummer="K-1")]
+    assert uebernehme(liste, kunde(kundennummer="K-9"), alt=liste[0])[0].kundennummer == "K-9"
+
+
+def test_uebernehme_doppelte_kundennummer():
+    liste = [kunde(kundennummer="K-1"), kunde(kundennummer="K-2")]
+    with pytest.raises(RechnungsFehler, match="K-1"):
+        uebernehme(liste, kunde(kundennummer="K-1"))                    # neu, aber Nummer vergeben
+    with pytest.raises(RechnungsFehler, match="K-1"):
+        uebernehme(liste, kunde(kundennummer="K-1"), alt=liste[1])      # K-2 umbenannt auf vergebene Nummer
+
+
+def test_uebernehme_doppelter_firmenname():
+    liste = [firma(name="A GmbH"), firma(name="B GmbH")]
+    with pytest.raises(RechnungsFehler, match="A GmbH"):
+        uebernehme(liste, firma(name="A GmbH"))
+    assert uebernehme(liste, firma(name="A GmbH", web="neu"), alt=liste[0])[0].web == "neu"

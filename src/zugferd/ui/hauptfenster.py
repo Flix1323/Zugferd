@@ -4,12 +4,12 @@ from pathlib import Path
 
 import flet as ft
 
-from zugferd.ablage import archiviere, dateiname, drucke, speichere
+from zugferd.ablage import archiviere, dateiname, drucke, oeffne, speichere
 from zugferd.erzeugen import _euro, erzeuge
 from zugferd.excel_import import lese_rechnung
 from zugferd.modell import RechnungsFehler
-from zugferd.stammdaten import (datenordner, finde_kunde, lade_einstellungen, lade_firmen, lade_kunden,
-                                speichere_einstellungen)
+from zugferd.stammdaten import (adress_abweichungen, datenordner, finde_kunde, lade_einstellungen, lade_firmen,
+                                lade_kunden, speichere_einstellungen)
 
 
 async def main(page: ft.Page):
@@ -24,6 +24,7 @@ async def main(page: ft.Page):
     firmen = lade_firmen(ordner)
     einstellungen = lade_einstellungen(ordner)
     ergebnis = {}  # nach dem Erzeugen: {"rechnung": …, "summen": …, "pdf": …}
+    excel = {}  # nach dem Einlesen: {"adressblock": [...]}
 
     picker = ft.FilePicker()
     page.services.append(picker)
@@ -45,9 +46,11 @@ async def main(page: ft.Page):
     hinweis = ft.Text(color=ft.Colors.AMBER)
     status = ft.Text()
     erzeugen_knopf = ft.FilledButton("PDF erzeugen", icon=ft.Icons.PICTURE_AS_PDF, disabled=True)
+    vorschau_knopf = ft.OutlinedButton("Vorschau", icon=ft.Icons.VISIBILITY, disabled=True)
     speichern_knopf = ft.OutlinedButton("Speichern unter", icon=ft.Icons.SAVE, disabled=True)
     archiv_knopf = ft.OutlinedButton("Archivieren", icon=ft.Icons.ARCHIVE, disabled=True)
     druck_knopf = ft.OutlinedButton("Drucken", icon=ft.Icons.PRINT, disabled=True)
+    aktionen = (vorschau_knopf, speichern_knopf, archiv_knopf, druck_knopf)  # gelten nur für die erzeugte PDF
     mail_knopf = ft.OutlinedButton("Per Mail", icon=ft.Icons.MAIL, disabled=True, tooltip="kommt später")
 
     # ---------- Hilfen ----------
@@ -63,22 +66,32 @@ async def main(page: ft.Page):
     def verwerfe_ergebnis() -> None:
         ergebnis.clear()
         status.value = ""
-        for knopf in (speichern_knopf, archiv_knopf, druck_knopf):
+        for knopf in aktionen:
             knopf.disabled = True
+
+    def zeige_adresshinweis() -> None:
+        """Gelber Hinweis, wenn die Anschrift der Stammdaten nicht zur Excel passt."""
+        kunde = next((k for k in kunden if k.kundennummer == kunde_auswahl.value), None)
+        if kunde is None:
+            return
+        hinweis.value = "\n".join(adress_abweichungen(excel.get("adressblock", []), kunde))
 
     # ---------- Ereignisse ----------
     async def excel_waehlen(e) -> None:
         """Datei wählen → Feld füllen → Kunden aus dem Adressblock vorschlagen."""
         dateien = await picker.pick_files(allowed_extensions=["xlsx"])
-        verwerfe_ergebnis()
-        hinweis.value = ""
         if not dateien:
             return
+        verwerfe_ergebnis()
+        excel.clear()
+        hinweis.value = ""
         excel_feld.value = dateien[0].path
         try:
             r = lese_rechnung(Path(dateien[0].path))
+            excel["adressblock"] = r.adressblock
             if r.adressblock and (treffer := finde_kunde(kunden, r.adressblock[0])):
                 kunde_auswahl.value = treffer.kundennummer
+                zeige_adresshinweis()
             else:
                 hinweis.value = "Kunde nicht gefunden – bitte anlegen"
         except RechnungsFehler as fehler:
@@ -95,6 +108,7 @@ async def main(page: ft.Page):
             einstellungen.pop("gemerkte_firma", None)
         speichere_einstellungen(ordner, einstellungen)
         verwerfe_ergebnis()
+        zeige_adresshinweis()
         page.update()
 
     def erzeugen(e) -> None:
@@ -110,8 +124,9 @@ async def main(page: ft.Page):
         nummer = ergebnis["rechnung"].nummer
         brutto = _euro(ergebnis["summen"].brutto)
         zeige(f"✔ {nummer} erzeugt · {brutto} EUR · EN 16931 geprüft", ft.Colors.GREEN)
-        for knopf in (speichern_knopf, archiv_knopf, druck_knopf):
+        for knopf in aktionen:
             knopf.disabled = False
+        vorschau(e)
         page.update()
 
     excel_knopf = ft.IconButton(ft.Icons.FOLDER_OPEN, tooltip="Excel wählen", on_click=excel_waehlen)
@@ -152,17 +167,30 @@ async def main(page: ft.Page):
             return
         zeige(f"✔ Archiviert: {pfad}", ft.Colors.GREEN)
 
+    def temp_pdf() -> Path:
+        """PDF in einen eigenen Temp-Ordner schreiben – eigener Ordner je Aufruf, damit eine noch
+        geöffnete Vorschau (unter Windows gesperrt) das nächste Schreiben nicht blockiert."""
+        pfad = Path(tempfile.mkdtemp(prefix="zugferd-")) / dateiname(ergebnis["rechnung"], ergebnis["kunde"])
+        speichere(ergebnis["pdf"], pfad)
+        return pfad
+
+    def vorschau(e) -> None:
+        """PDF im Standard-PDF-Programm öffnen."""
+        try:
+            oeffne(temp_pdf())
+        except RechnungsFehler as fehler:
+            zeige(str(fehler), ft.Colors.RED)
+
     def drucken(e) -> None:
         """PDF in den Temp-Ordner schreiben und an den Drucker schicken."""
-        pfad = Path(tempfile.gettempdir()) / dateiname(ergebnis["rechnung"], ergebnis["kunde"])
         try:
-            speichere(ergebnis["pdf"], pfad)
-            drucke(pfad)
+            drucke(temp_pdf())
         except RechnungsFehler as fehler:
             zeige(str(fehler), ft.Colors.RED)
             return
         zeige("✔ An den Drucker gesendet", ft.Colors.GREEN)
 
+    vorschau_knopf.on_click = vorschau
     speichern_knopf.on_click = speichern
     archiv_knopf.on_click = archivieren
     druck_knopf.on_click = drucken
@@ -175,6 +203,6 @@ async def main(page: ft.Page):
         ft.Row([firma_auswahl, merken]),
         ft.Row([erzeugen_knopf], alignment=ft.MainAxisAlignment.CENTER),
         ft.Row([status], alignment=ft.MainAxisAlignment.CENTER),
-        ft.Row([speichern_knopf, archiv_knopf, druck_knopf, mail_knopf],
+        ft.Row([*aktionen, mail_knopf],
                alignment=ft.MainAxisAlignment.CENTER, wrap=True),
     )

@@ -9,7 +9,7 @@ authors = [
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "factur-x==7.10",
-    "flet==1.1.4",
+    "flet[desktop]==1.1.4",
     "fpdf2==2.9.0",
     "openpyxl==3.1.5",
 ]

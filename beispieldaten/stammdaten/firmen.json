@@ -1,0 +1,24 @@
+[
+  {
+    "name": "Beispiel Handels GmbH",
+    "adresse": {
+      "strasse": "Beispielweg 1",
+      "plz": "12345",
+      "ort": "Beispielstadt",
+      "land": "DE"
+    },
+    "iban": "DE02 1203 0000 0000 2020 51",
+    "bankname": "Beispielbank",
+    "bic": "BYLADEM1001",
+    "ust_id": "DE136695976",
+    "steuernummer": "201/113/40209",
+    "handelsregister": "HRB 12345 · Amtsgericht Beispielstadt",
+    "geschaeftsfuehrer": "Max Beispiel",
+    "telefon": "01234 567890",
+    "email": "info@beispiel.invalid",
+    "web": "www.beispiel.invalid",
+    "zahlungsbedingungen": "Bitte überweisen Sie den Endbetrag innerhalb von 10 Tagen netto nach Rechnungseingang.",
+    "zahlungsziel_tage": 10,
+    "hinweis_nicht_steuerbar": "Nicht im Inland steuerbare Leistung."
+  }
+]

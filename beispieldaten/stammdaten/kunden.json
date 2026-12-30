@@ -1,0 +1,30 @@
+[
+  {
+    "kundennummer": "K-1001",
+    "name": "Muster Kunde AG",
+    "adresse": {
+      "strasse": "Kundenstraße 15",
+      "plz": "60311",
+      "ort": "Frankfurt am Main",
+      "land": "DE"
+    },
+    "ansprechpartner": "Erika Mustermann",
+    "ust_id": null,
+    "email": "rechnung@muster-kunde.invalid",
+    "steuerfall": "inland"
+  },
+  {
+    "kundennummer": "K-2",
+    "name": "Swiss Client AG",
+    "adresse": {
+      "strasse": "Bahnhofstrasse 1",
+      "plz": "8001",
+      "ort": "Zürich",
+      "land": "CH"
+    },
+    "ansprechpartner": "",
+    "ust_id": "CHE-109.187.365 MWST",
+    "email": "",
+    "steuerfall": "ausland_nicht_steuerbar"
+  }
+]

@@ -1,6 +1,7 @@
 """PLZ → Ort offline (daten/plz.csv), Ländernamen (daten/laender.json), Straßenvorschläge über OpenPLZ."""
 import csv
 import json
+import re
 import urllib.parse
 import urllib.request
 from functools import cache
@@ -56,8 +57,8 @@ def strassen_vorschlaege(plz: str, anfang: str, land: str = "DE") -> list[str]:
 
     Erst ab 3 Zeichen und nur für DE/AT/CH. Timeout 3 s; bei jedem Netz- oder Antwortfehler → [].
     """
-    anfang = anfang.strip()
-    if len(anfang) < 3 or land not in STRASSEN_LAENDER:
+    anfang = _suchbegriff(anfang)
+    if len(anfang) < 3 or len(plz.strip()) < 4 or land not in STRASSEN_LAENDER:
         return []
     abfrage = urllib.parse.urlencode({"postalCode": plz.strip(), "name": anfang, "page": 1, "pageSize": 10})
     try:
@@ -65,4 +66,19 @@ def strassen_vorschlaege(plz: str, anfang: str, land: str = "DE") -> list[str]:
             daten = json.load(antwort)
     except (OSError, ValueError):  # offline, Timeout (beides OSError) oder kaputte Antwort (ValueError)
         return []
-    return sorted({strasse["name"] for strasse in daten})
+    return sorted({_ausgeschrieben(strasse["name"]) for strasse in daten})
+
+
+def _suchbegriff(anfang: str) -> str:
+    """OpenPLZ speichert deutsche Straßen als „…str.“: „Kaufingerstraße 12“ → „Kaufingerstr“."""
+    ohne_hausnummer = re.sub(r"\s+\d.*$", "", anfang.strip())
+    return re.sub(r"(str)a(?:ss?e?|ße?)?$", r"\1", ohne_hausnummer, flags=re.IGNORECASE)
+
+
+def _ausgeschrieben(name: str) -> str:
+    """„Invalidenstr.“ → „Invalidenstraße“, „Neue Str.“ → „Neue Straße“."""
+    if name.endswith("Str."):
+        return name[:-4] + "Straße"
+    if name.endswith("str."):
+        return name[:-4] + "straße"
+    return name

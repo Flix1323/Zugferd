@@ -80,7 +80,7 @@ def anfragen(monkeypatch):
 
 
 def test_strassen_vorschlaege(anfragen):
-    assert strassen_vorschlaege("10115", "Inval") == ["Invalidenpark", "Invalidenstr."]   # sortiert, ohne Duplikate
+    assert strassen_vorschlaege("10115", "Inval") == ["Invalidenpark", "Invalidenstraße"]  # sortiert, ohne Duplikate, ausgeschrieben
     url, timeout = anfragen[0]
     assert url.startswith("https://openplzapi.org/de/Streets?")
     assert "postalCode=10115" in url and "name=Inval" in url
@@ -121,3 +121,32 @@ def test_strassen_offline_oder_langsam(monkeypatch, fehler):
 def test_strassen_kaputte_antwort(monkeypatch):
     monkeypatch.setattr(plz.urllib.request, "urlopen", lambda url, timeout=None: FalscheAntwort(b"<html>Wartung</html>"))
     assert strassen_vorschlaege("10115", "Inval") == []
+
+
+# ---------- Straßen: Schreibweisen (OpenPLZ kürzt deutsche Straßen auf „…str.“ ab) ----------
+
+@pytest.mark.parametrize("eingabe, gesucht", [
+    ("Invalidenstra", "Invalidenstr"),
+    ("Invalidenstraß", "Invalidenstr"),
+    ("Invalidenstraße", "Invalidenstr"),
+    ("invalidenstrasse", "invalidenstr"),
+    ("Kaufingerstraße 12", "Kaufingerstr"),       # Hausnummer weg
+    ("Am Ring 5a", "Am Ring"),
+    ("Zeil", "Zeil"),
+])
+def test_strassen_suche_wird_vereinheitlicht(anfragen, eingabe, gesucht):
+    strassen_vorschlaege("10115", eingabe)
+    assert f"name={gesucht.replace(' ', '+')}&" in anfragen[0][0] + "&"
+
+
+def test_strassen_abkuerzung_wird_ausgeschrieben(monkeypatch):
+    daten = [{"name": "Kaufingerstr."}, {"name": "Neue Str."}, {"name": "Kaufingertor-Passage"}]
+    monkeypatch.setattr(plz.urllib.request, "urlopen",
+                        lambda url, timeout=None: FalscheAntwort(json.dumps(daten).encode("utf-8")))
+    assert strassen_vorschlaege("80331", "Kauf") == ["Kaufingerstraße", "Kaufingertor-Passage", "Neue Straße"]
+
+
+def test_strassen_ohne_plz_keine_anfrage(anfragen):
+    assert strassen_vorschlaege("", "Invalidenstr") == []
+    assert strassen_vorschlaege("12", "Invalidenstr") == []
+    assert anfragen == []

@@ -8,15 +8,52 @@ from zugferd.ablage import archiviere, dateiname, drucke, oeffne, speichere
 from zugferd.erzeugen import _euro, erzeuge
 from zugferd.excel_import import lese_rechnung
 from zugferd.modell import RechnungsFehler
-from zugferd.stammdaten import (adress_abweichungen, datenordner, finde_kunde, lade_einstellungen, lade_firmen,
-                                lade_kunden, speichere_einstellungen)
+from zugferd.stammdaten import (adress_abweichungen, aus_adressblock, datenordner, finde_kunde, lade_einstellungen,
+                                lade_firmen, lade_kunden, speichere_einstellungen, speichere_firmen,
+                                speichere_kunden, uebernehme)
+from zugferd.ui.stammdaten_dialog import oeffne_dialog
+
+# Farbrollen – je Rolle ein Wert für hell und einer für dunkel, Flet wechselt beim Umschalten automatisch
+HELL = ft.ColorScheme(
+    primary="#1F3A5F", on_primary="#FFFFFF",              # Tinte: Schrift, Schrittnummern, Hauptknopf
+    surface_container_low="#F4F6F8",                      # Papier: Fensterhintergrund
+    surface_container_lowest="#FFFFFF",                   # Beleg: Ergebniskarte, Felder
+    outline_variant="#D5DBE3",                            # Linie: Rahmen
+    tertiary="#2E7D4F",                                   # Stempel: „geprüft“, Erfolg
+    error="#B3261E",                                      # Fehlerleiste
+)
+DUNKEL = ft.ColorScheme(
+    primary="#A9C7EC", on_primary="#0E2238",
+    surface_container_low="#15191E",
+    surface_container_lowest="#1F252C",                   # Karte heller als der Hintergrund
+    outline_variant="#38424D",
+    tertiary="#7FCFA3",
+    error="#FFB4AB",
+)
+WARNUNG = {ft.ThemeMode.LIGHT: "#9A6700", ft.ThemeMode.DARK: "#E8B44A"}   # Adresshinweis (keine Material-Rolle)
+TINTE, PAPIER, BELEG, LINIE = (ft.Colors.PRIMARY, ft.Colors.SURFACE_CONTAINER_LOW,
+                               ft.Colors.SURFACE_CONTAINER_LOWEST, ft.Colors.OUTLINE_VARIANT)
+STEMPEL, FEHLER, LEISE = ft.Colors.TERTIARY, ft.Colors.ERROR, ft.Colors.ON_SURFACE_VARIANT
+
+
+def schritt(nummer: int, titel: str, *inhalt: ft.Control) -> ft.Row:
+    """Ein Arbeitsschritt: Nummer im Kreis, daneben Überschrift und Bedienelemente."""
+    kreis = ft.Container(ft.Text(str(nummer), color=ft.Colors.ON_PRIMARY, weight=ft.FontWeight.W_600),
+                         width=28, height=28, border_radius=14, bgcolor=TINTE, alignment=ft.Alignment.CENTER)
+    return ft.Row([kreis, ft.Column([ft.Text(titel, size=15, weight=ft.FontWeight.W_600, color=TINTE), *inhalt],
+                                    spacing=10, expand=True)],
+                  vertical_alignment=ft.CrossAxisAlignment.START, spacing=14)
 
 
 async def main(page: ft.Page):
     page.title = "ZUGFeRD-Rechnung"
-    page.window.width, page.window.height = 640, 420
-    page.theme_mode = ft.ThemeMode.SYSTEM
-    page.padding = 24
+    page.window.width, page.window.height = 680, 760
+    page.window.min_width, page.window.min_height = 560, 640
+    page.theme = ft.Theme(color_scheme_seed="#1F3A5F", color_scheme=HELL)
+    page.dark_theme = ft.Theme(color_scheme_seed="#1F3A5F", color_scheme=DUNKEL)
+    page.bgcolor = PAPIER
+    page.padding = 28
+    page.scroll = ft.ScrollMode.AUTO
 
     # ---------- Daten ----------
     ordner = datenordner()
@@ -29,34 +66,89 @@ async def main(page: ft.Page):
     picker = ft.FilePicker()
     page.services.append(picker)
 
+    def kunden_optionen() -> list[ft.DropdownOption]:
+        """Liest kunden erst beim Aufruf – nach dem Speichern also die neue Liste."""
+        return [ft.DropdownOption(key=k.kundennummer, text=f"{k.name} ({k.kundennummer})") for k in kunden]
+
+    def firmen_optionen() -> list[ft.DropdownOption]:
+        return [ft.DropdownOption(key=f.name, text=f.name) for f in firmen]
+
     # ---------- Bedienelemente ----------
-    excel_feld = ft.TextField(label="Rechnung (xlsx)", read_only=True, expand=True)
-    kunde_auswahl = ft.Dropdown(
-        label="Kunde",
-        options=[ft.DropdownOption(key=k.kundennummer, text=f"{k.name} ({k.kundennummer})") for k in kunden],
-        expand=True,
-    )
+    excel_feld = ft.TextField(label="Excel-Datei", read_only=True, expand=True, bgcolor=BELEG)
+    kunde_auswahl = ft.Dropdown(label="Kunde", options=kunden_optionen(), expand=True, bgcolor=BELEG)
     firma_auswahl = ft.Dropdown(
         label="Eigene Firma",
-        options=[ft.DropdownOption(key=f.name, text=f.name) for f in firmen],
+        options=firmen_optionen(),
         value=einstellungen.get("gemerkte_firma"),
         expand=True,
+        bgcolor=BELEG,
     )
-    merken = ft.Checkbox(label="merken", value="gemerkte_firma" in einstellungen)
-    hinweis = ft.Text(color=ft.Colors.AMBER)
-    status = ft.Text()
-    erzeugen_knopf = ft.FilledButton("PDF erzeugen", icon=ft.Icons.PICTURE_AS_PDF, disabled=True)
-    vorschau_knopf = ft.OutlinedButton("Vorschau", icon=ft.Icons.VISIBILITY, disabled=True)
+    merken = ft.Checkbox(label="als Standard merken", value="gemerkte_firma" in einstellungen)
+    hinweis = ft.Text(size=13)
+    status_symbol = ft.Icon(ft.Icons.CHECK_CIRCLE_OUTLINE, size=20)
+    status = ft.Text(expand=True)
+    status_leiste = ft.Container(ft.Row([status_symbol, status], spacing=10), visible=False,
+                                 padding=ft.Padding.symmetric(horizontal=14, vertical=10), border_radius=8)
+    erzeugen_knopf = ft.FilledButton("Rechnung erzeugen", icon=ft.Icons.RECEIPT_LONG, disabled=True, height=44)
+    vorschau_knopf = ft.OutlinedButton("Ansehen", icon=ft.Icons.VISIBILITY, disabled=True)
     speichern_knopf = ft.OutlinedButton("Speichern unter", icon=ft.Icons.SAVE, disabled=True)
     archiv_knopf = ft.OutlinedButton("Archivieren", icon=ft.Icons.ARCHIVE, disabled=True)
     druck_knopf = ft.OutlinedButton("Drucken", icon=ft.Icons.PRINT, disabled=True)
     aktionen = (vorschau_knopf, speichern_knopf, archiv_knopf, druck_knopf)  # gelten nur für die erzeugte PDF
-    mail_knopf = ft.OutlinedButton("Per Mail", icon=ft.Icons.MAIL, disabled=True, tooltip="kommt später")
+    mail_knopf = ft.TextButton("Per Mail", icon=ft.Icons.MAIL, disabled=True, tooltip="kommt später")
+
+    # Beleg: zeigt nach dem Erzeugen, was entstanden ist
+    beleg_nummer = ft.Text(size=16, weight=ft.FontWeight.W_600, color=TINTE)
+    beleg_kunde = ft.Text(size=13, color=LEISE)
+    beleg_betrag = ft.Text(size=36, weight=ft.FontWeight.W_700, color=TINTE)
+    stempel = ft.Container(
+        ft.Row([ft.Icon(ft.Icons.VERIFIED, color=STEMPEL, size=18),
+                ft.Column([ft.Text("geprüft", color=STEMPEL, weight=ft.FontWeight.W_600, size=13),
+                           ft.Text("EN 16931", color=STEMPEL, size=11)], spacing=0)], spacing=6),
+        border=ft.Border.all(1.5, STEMPEL), border_radius=6, padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+        rotate=ft.Rotate(-0.04),   # leicht schief wie ein echter Stempel
+    )
+    beleg_inhalt = ft.Column([
+        ft.Row([ft.Column([beleg_nummer, beleg_kunde], spacing=2, expand=True), stempel],
+               vertical_alignment=ft.CrossAxisAlignment.START),
+        ft.Container(beleg_betrag, alignment=ft.Alignment.CENTER_RIGHT, padding=ft.Padding.only(top=18, bottom=8)),
+    ], visible=False)
+    beleg_leer = ft.Text("Noch keine Rechnung erzeugt. Excel wählen, Kunde und Firma prüfen, dann erzeugen.",
+                         color=LEISE, size=13)
+    beleg = ft.Container(
+        ft.Column([beleg_leer, beleg_inhalt, ft.Divider(color=LINIE),
+                   ft.Row([*aktionen, mail_knopf], wrap=True, spacing=8)], spacing=8),
+        bgcolor=BELEG, border=ft.Border.all(1, LINIE), border_radius=12, padding=20,
+    )
+
+    def modus_anwenden() -> None:
+        """Hell/dunkel setzen; das Symbol zeigt, wohin ein Klick umschaltet (Mond → dunkel, Sonne → hell)."""
+        dunkel = page.theme_mode == ft.ThemeMode.DARK
+        modus_knopf.icon = ft.Icons.LIGHT_MODE_OUTLINED if dunkel else ft.Icons.DARK_MODE_OUTLINED
+        modus_knopf.tooltip = "Helles Design" if dunkel else "Dunkles Design"
+        hinweis.color = WARNUNG[page.theme_mode]
+
+    def modus_umschalten(e) -> None:
+        page.theme_mode = ft.ThemeMode.LIGHT if page.theme_mode == ft.ThemeMode.DARK else ft.ThemeMode.DARK
+        einstellungen["dunkel"] = page.theme_mode == ft.ThemeMode.DARK
+        speichere_einstellungen(ordner, einstellungen)
+        modus_anwenden()
+        page.update()
+
+    modus_knopf = ft.IconButton(on_click=modus_umschalten)
+    page.theme_mode = ft.ThemeMode.DARK if einstellungen.get("dunkel") else ft.ThemeMode.LIGHT
+    modus_anwenden()
 
     # ---------- Hilfen ----------
     def zeige(text: str, farbe=None) -> None:
-        """Statuszeile setzen: grün = ok, rot = Fehler."""
-        status.value, status.color = text, farbe
+        """Meldungsleiste: ft.Colors.RED = Fehler, sonst Erfolg. Leerer Text blendet sie aus."""
+        fehler = farbe == ft.Colors.RED
+        status.value = text
+        status.color = FEHLER if fehler else STEMPEL
+        status_symbol.icon = ft.Icons.ERROR_OUTLINE if fehler else ft.Icons.CHECK_CIRCLE_OUTLINE
+        status_symbol.color = status.color
+        status_leiste.bgcolor = ft.Colors.with_opacity(0.08, status.color)
+        status_leiste.visible = bool(text)
         page.update()
 
     def pruefe_knoepfe() -> None:
@@ -65,7 +157,8 @@ async def main(page: ft.Page):
 
     def verwerfe_ergebnis() -> None:
         ergebnis.clear()
-        status.value = ""
+        status.value, status_leiste.visible = "", False
+        beleg_inhalt.visible, beleg_leer.visible = False, True
         for knopf in aktionen:
             knopf.disabled = True
 
@@ -93,7 +186,7 @@ async def main(page: ft.Page):
                 kunde_auswahl.value = treffer.kundennummer
                 zeige_adresshinweis()
             else:
-                hinweis.value = "Kunde nicht gefunden – bitte anlegen"
+                hinweis.value = "Kunde nicht in den Stammdaten. Mit dem Personen-Symbol neben „Kunde“ anlegen – die Anschrift aus der Excel wird übernommen."
         except RechnungsFehler as fehler:
             zeige(str(fehler), ft.Colors.RED)
         pruefe_knoepfe()
@@ -121,9 +214,11 @@ async def main(page: ft.Page):
             zeige(str(fehler), ft.Colors.RED)
             return
         ergebnis["kunde"] = kunde
-        nummer = ergebnis["rechnung"].nummer
-        brutto = _euro(ergebnis["summen"].brutto)
-        zeige(f"✔ {nummer} erzeugt · {brutto} EUR · EN 16931 geprüft", ft.Colors.GREEN)
+        beleg_nummer.value = ergebnis["rechnung"].nummer
+        beleg_kunde.value = kunde.name
+        beleg_betrag.value = f"{_euro(ergebnis['summen'].brutto)} EUR"
+        beleg_inhalt.visible, beleg_leer.visible = True, False
+        zeige("")
         for knopf in aktionen:
             knopf.disabled = False
         vorschau(e)
@@ -134,6 +229,51 @@ async def main(page: ft.Page):
     firma_auswahl.on_select = auswahl_geaendert
     merken.on_change = auswahl_geaendert
     erzeugen_knopf.on_click = erzeugen
+
+    # ---------- Stammdaten-Dialog ----------
+    async def kunde_dialog(neu: bool) -> None:
+        """Kunden anlegen (vorbelegt aus der Excel) oder den gewählten bearbeiten."""
+        alt = None if neu else next((k for k in kunden if k.kundennummer == kunde_auswahl.value), None)
+        vorlage = aus_adressblock(excel["adressblock"]) if neu and excel.get("adressblock") else None
+
+        def speichern(k) -> None:
+            nonlocal kunden                       # das kunden aus main neu zuweisen, nicht ein lokales anlegen
+            liste = uebernehme(kunden, k, alt)    # doppelte Nummer → RechnungsFehler → Dialog bleibt offen
+            speichere_kunden(ordner, liste)
+            kunden = liste                        # erst nach erfolgreichem Speichern übernehmen
+
+        gespeichert = await oeffne_dialog(page, "kunde", alt, vorlage=vorlage, beim_speichern=speichern)
+        if gespeichert:
+            kunde_auswahl.options = kunden_optionen()
+            kunde_auswahl.value = gespeichert.kundennummer
+            auswahl_geaendert(None)               # Knöpfe, Adresshinweis, altes Ergebnis verwerfen
+
+    async def kunde_neu(e) -> None:
+        await kunde_dialog(neu=True)
+
+    async def kunde_aendern(e) -> None:
+        await kunde_dialog(neu=False)
+
+    async def firma_dialog(neu: bool) -> None:
+        alt = None if neu else next((f for f in firmen if f.name == firma_auswahl.value), None)
+
+        def speichern(f) -> None:
+            nonlocal firmen                       # das firmen aus main neu zuweisen, nicht ein lokales anlegen
+            liste = uebernehme(firmen, f, alt)    # doppelter Name → RechnungsFehler → Dialog bleibt offen
+            speichere_firmen(ordner, liste)
+            firmen = liste                        # erst nach erfolgreichem Speichern übernehmen
+
+        gespeichert = await oeffne_dialog(page, "firma", alt, beim_speichern=speichern)
+        if gespeichert:
+            firma_auswahl.options = firmen_optionen()
+            firma_auswahl.value = gespeichert.name
+            auswahl_geaendert(None)               # Knöpfe, gemerkte Firma, altes Ergebnis verwerfen
+
+    async def firma_neu(e) -> None:
+        await firma_dialog(neu=True)
+
+    async def firma_aendern(e) -> None:
+        await firma_dialog(neu=False)
 
     # ---------- Aktionen ----------
 
@@ -197,12 +337,22 @@ async def main(page: ft.Page):
 
     # ---------- Layout ----------
     page.add(
-        ft.Row([excel_feld, excel_knopf]),
-        kunde_auswahl,
-        hinweis,
-        ft.Row([firma_auswahl, merken]),
-        ft.Row([erzeugen_knopf], alignment=ft.MainAxisAlignment.CENTER),
-        ft.Row([status], alignment=ft.MainAxisAlignment.CENTER),
-        ft.Row([*aktionen, mail_knopf],
-               alignment=ft.MainAxisAlignment.CENTER, wrap=True),
+        ft.Column([
+            ft.Row([ft.Text("ZUGFeRD-Rechnung", size=22, weight=ft.FontWeight.W_700, color=TINTE, expand=True),
+                    modus_knopf]),
+            schritt(1, "Excel-Rechnung", ft.Row([excel_feld, excel_knopf])),
+            schritt(2, "Empfänger und Absender",
+                    ft.Row([kunde_auswahl,
+                            ft.IconButton(ft.Icons.PERSON_ADD_ALT, tooltip="Neuer Kunde", on_click=kunde_neu),
+                            ft.IconButton(ft.Icons.EDIT_OUTLINED, tooltip="Kunde bearbeiten", on_click=kunde_aendern)]),
+                    hinweis,
+                    ft.Row([firma_auswahl,
+                            ft.IconButton(ft.Icons.ADD_BUSINESS_OUTLINED, tooltip="Neue Firma", on_click=firma_neu),
+                            ft.IconButton(ft.Icons.EDIT_OUTLINED, tooltip="Firma bearbeiten",
+                                          on_click=firma_aendern)]),
+                    merken),
+            schritt(3, "Erzeugen", ft.Row([erzeugen_knopf])),
+            status_leiste,
+            beleg,
+        ], spacing=22)
     )

@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZUGFeRD-Rechnung – Anleitung</title>
+<style>
+  :root {
+    --tinte: #1F3A5F; --papier: #F4F6F8; --beleg: #FFFFFF; --linie: #D5DBE3;
+    --stempel: #2E7D4F; --warnung: #9A6700; --fehler: #B3261E; --leise: #55606E;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--papier); color: #1C232B;
+    font: 16px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { color: var(--tinte); font-size: 30px; line-height: 1.2; margin: 0 0 6px; }
+  .unter { color: var(--leise); margin: 0 0 28px; }
+  h2 { color: var(--tinte); font-size: 21px; margin: 44px 0 10px; padding-top: 8px; border-top: 1px solid var(--linie); }
+  h3 { color: var(--tinte); font-size: 17px; margin: 24px 0 6px; }
+  p, li { max-width: 70ch; }
+  a { color: var(--tinte); }
+  code, kbd {
+    font-family: Consolas, ui-monospace, monospace; font-size: .92em;
+    background: var(--beleg); border: 1px solid var(--linie); border-radius: 4px; padding: 0 4px;
+  }
+  .karte { background: var(--beleg); border: 1px solid var(--linie); border-radius: 12px; padding: 18px 22px; margin: 16px 0; }
+  .inhalt ol { margin: 0; padding-left: 22px; columns: 2; column-gap: 32px; }
+  .inhalt li { break-inside: avoid; }
+  .schritte { list-style: none; padding: 0; counter-reset: schritt; }
+  .schritte > li { counter-increment: schritt; position: relative; padding-left: 44px; margin: 14px 0; }
+  .schritte > li::before {
+    content: counter(schritt); position: absolute; left: 0; top: 0;
+    width: 28px; height: 28px; border-radius: 50%; background: var(--tinte); color: #fff;
+    display: grid; place-items: center; font-weight: 600; font-size: 14px;
+  }
+  .hinweis { border-left: 4px solid var(--warnung); background: #FFF8E6; padding: 10px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+  .gut { border-left: 4px solid var(--stempel); background: #EEF7F1; padding: 10px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+  table { width: 100%; border-collapse: collapse; background: var(--beleg); border: 1px solid var(--linie); border-radius: 8px; overflow: hidden; margin: 12px 0; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--linie); }
+  th { background: #E9EEF4; color: var(--tinte); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  .knopf { display: inline-block; border: 1px solid var(--tinte); color: var(--tinte); border-radius: 999px; padding: 0 10px; font-size: .9em; white-space: nowrap; }
+  .knopf.voll { background: var(--tinte); color: #fff; }
+  ul.check { list-style: none; padding-left: 0; }
+  ul.check li::before { content: "☐  "; color: var(--tinte); }
+  footer { color: var(--leise); font-size: 14px; margin-top: 56px; }
+  @media (max-width: 600px) { .inhalt ol { columns: 1; } }
+  @media print {
+    body { background: #fff; font-size: 12pt; }
+    main { padding: 0; max-width: none; }
+    h2 { break-after: avoid; }
+    .karte, table { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<h1>ZUGFeRD-Rechnung</h1>
+<p class="unter">Anleitung für die Testversion · aus einer Excel-Rechnung eine E-Rechnung machen</p>
+
+<div class="karte inhalt">
+  <ol>
+    <li><a href="#was">Was das Programm macht</a></li>
+    <li><a href="#start">Installieren und starten</a></li>
+    <li><a href="#einrichten">Beim ersten Mal: Firma und Kunden</a></li>
+    <li><a href="#rechnung">Eine Rechnung erstellen</a></li>
+    <li><a href="#excel">Die Excel-Datei</a></li>
+    <li><a href="#ausland">Kunden im Ausland</a></li>
+    <li><a href="#archiv">Speichern, Archiv und Druck</a></li>
+    <li><a href="#meldungen">Meldungen und was zu tun ist</a></li>
+    <li><a href="#daten">Wo Ihre Daten liegen</a></li>
+    <li><a href="#rueckmeldung">Was wir von Ihnen wissen möchten</a></li>
+    <li><a href="#notfall">Anhang: Notfall ohne Fenster</a></li>
+  </ol>
+</div>
+
+<h2 id="was">1. Was das Programm macht</h2>
+<p>Sie füllen Ihre Rechnung wie gewohnt in Excel aus. Das Programm liest die Datei, nimmt Ihre Firmendaten und die
+Daten des Kunden dazu und erzeugt daraus eine <strong>ZUGFeRD-Rechnung</strong>: eine PDF, die wie eine normale
+Rechnung aussieht und gedruckt werden kann. In der PDF steckt zusätzlich eine Datei mit allen Rechnungsdaten, die
+die Buchhaltungssoftware Ihres Kunden direkt einlesen kann. Das ist eine E-Rechnung nach der europäischen
+Norm EN 16931.</p>
+<p>Vor dem Erzeugen prüft das Programm Ihre Angaben, zum Beispiel ob die IBAN stimmt und ob die Steuersätze zum
+Kunden passen. Nach dem Erzeugen vergleicht es die sichtbare Rechnung noch einmal mit den eingebetteten Daten.
+Stimmt etwas nicht, entsteht keine Datei, und Sie erfahren, was zu ändern ist.</p>
+
+<h2 id="start">2. Installieren und starten</h2>
+<ol class="schritte">
+  <li>Entpacken Sie die ZIP-Datei in einen Ordner Ihrer Wahl, zum Beispiel <code>C:\ZUGFeRD</code>.
+      <br>Wichtig: richtig entpacken (Rechtsklick → <em>Alle extrahieren</em>), nicht nur in die ZIP hineinschauen.</li>
+  <li>Doppelklicken Sie im entpackten Ordner auf <strong>ZUGFeRD starten</strong>.</li>
+  <li>Fragt Windows „Möchten Sie diese Datei ausführen?“ oder erscheint „Der Computer wurde durch Windows geschützt“,
+      klicken Sie auf <em>Weitere Informationen</em> → <em>Trotzdem ausführen</em>. Das erscheint, weil die Testversion
+      noch nicht signiert ist.</li>
+  <li>Beim <strong>ersten Start</strong> öffnet sich ein schwarzes Fenster und lädt Python und die Programmteile
+      herunter (rund 200 MB). Das dauert einige Minuten und braucht Internet. Danach öffnet sich das Programm.
+      Ab dem zweiten Start geht es in wenigen Sekunden.</li>
+</ol>
+<div class="hinweis">Das schwarze Fenster gehört zum Programm. Bitte nicht schließen, solange Sie arbeiten – sonst schließt
+sich auch das Programm.</div>
+<p>Legen Sie sich am besten eine Verknüpfung auf den Desktop: Rechtsklick auf <em>ZUGFeRD starten</em> →
+<em>Senden an</em> → <em>Desktop (Verknüpfung erstellen)</em>.</p>
+
+<h2 id="einrichten">3. Beim ersten Mal: Firma und Kunden</h2>
+<p>Das Programm braucht einmalig Ihre Firmendaten und Ihre Kunden. Beides geben Sie direkt im Programm ein.</p>
+
+<h3>Ihre Firma anlegen</h3>
+<p>Klicken Sie neben <strong>Eigene Firma</strong> auf das Symbol mit dem Plus. Füllen Sie das Formular aus,
+Pflichtfelder sind mit * markiert:</p>
+<ul>
+  <li><strong>PLZ zuerst:</strong> Nach der Postleitzahl werden Ort und Land automatisch eingetragen. Gibt es eine
+      PLZ in mehreren Ländern (zum Beispiel 1010 in Wien und Lausanne), wählen Sie den richtigen Ort per Klick.</li>
+  <li><strong>Straße:</strong> Beim Tippen erscheinen Vorschläge, wenn der Rechner online ist. Ohne Internet tippen Sie
+      die Straße einfach aus.</li>
+  <li><strong>USt-ID oder Steuernummer:</strong> Mindestens eins von beiden ist Pflicht.</li>
+  <li><strong>IBAN:</strong> Leerzeichen sind erlaubt. Die Prüfziffer wird kontrolliert, Tippfehler fallen also auf.</li>
+  <li><strong>Zahlungsbedingungen und Zahlungsziel:</strong> Dieser Text steht auf jeder Rechnung unter den Summen.
+      Aus dem Zahlungsziel in Tagen errechnet das Programm „Zahlbar bis …“.</li>
+  <li><strong>Handelsregister:</strong> Pflicht, sobald Sie an Kunden im Ausland schreiben (siehe Abschnitt 6).</li>
+</ul>
+<p>Setzen Sie danach den Haken <strong>als Standard merken</strong>, dann ist Ihre Firma bei jedem Start ausgewählt.</p>
+
+<h3>Kunden anlegen</h3>
+<p>Am einfachsten geht es mit einer Excel-Rechnung an den neuen Kunden: Wählen Sie die Excel-Datei (Schritt 1) und
+klicken Sie dann neben <strong>Kunde</strong> auf das Personen-Symbol. Das Formular übernimmt Name, Ansprechpartner
+und Anschrift aus dem Adressfeld der Excel. Ergänzen Sie nur noch die <strong>Kundennummer</strong> und prüfen Sie
+den <strong>Steuerfall</strong>.</p>
+<p>Ändern können Sie Kunden und Firma jederzeit mit dem Stift-Symbol neben der Auswahl.</p>
+
+<h2 id="rechnung">4. Eine Rechnung erstellen</h2>
+<ol class="schritte">
+  <li><strong>Excel-Rechnung:</strong> Klicken Sie auf das Ordner-Symbol und wählen Sie Ihre ausgefüllte Excel-Datei.
+      Das Programm erkennt den Kunden am Namen im Adressfeld und wählt ihn aus.</li>
+  <li><strong>Empfänger und Absender:</strong> Prüfen Sie Kunde und Firma. Steht unter dem Kunden ein gelber Hinweis,
+      weicht die Anschrift in der Excel von den gespeicherten Kundendaten ab. Auf die Rechnung kommen immer die
+      gespeicherten Kundendaten. Ist die Excel richtig, passen Sie den Kunden mit dem Stift-Symbol an.</li>
+  <li><strong>Erzeugen:</strong> Klicken Sie auf <span class="knopf voll">Rechnung erzeugen</span>. Die Rechnung öffnet
+      sich zur Kontrolle in Ihrem PDF-Programm.</li>
+</ol>
+<p>Darunter erscheint der <strong>Beleg</strong> mit Rechnungsnummer, Kunde, Betrag und dem grünen Stempel
+<em>geprüft · EN 16931</em>. Von dort aus geht es weiter:</p>
+<table>
+  <tr><th>Knopf</th><th>Was passiert</th></tr>
+  <tr><td><span class="knopf">Ansehen</span></td><td>Öffnet die Rechnung noch einmal im PDF-Programm.</td></tr>
+  <tr><td><span class="knopf">Speichern unter</span></td><td>Speichert die PDF an einem Ort Ihrer Wahl, zum Beispiel zum Verschicken per E-Mail.</td></tr>
+  <tr><td><span class="knopf">Archivieren</span></td><td>Legt die Rechnung dauerhaft und schreibgeschützt im Archiv ab (Abschnitt 7).</td></tr>
+  <tr><td><span class="knopf">Drucken</span></td><td>Schickt die Rechnung an Ihren Standarddrucker.</td></tr>
+</table>
+<div class="gut">Ändern Sie danach Kunde, Firma oder Excel-Datei, verschwindet der Beleg wieder. So können Sie nie
+versehentlich eine alte Rechnung speichern oder archivieren.</div>
+<p>Oben rechts schalten Sie mit Sonne und Mond zwischen hellem und dunklem Design um.</p>
+
+<h2 id="excel">5. Die Excel-Datei</h2>
+<p>Ihre gewohnte Vorlage funktioniert. Eine leere Vorlage liegt im Ordner <code>beispieldaten</code>
+(<code>rechnung_vorlage.xlsx</code>), eine ausgefüllte zum Ausprobieren daneben (<code>rechnung_beispiel.xlsx</code>).
+Das Programm sucht in der Excel nach Stichwörtern und liest den Wert in der Zelle <strong>rechts daneben</strong>.</p>
+<table>
+  <tr><th>Stichwort</th><th>Pflicht</th><th>Hinweis</th></tr>
+  <tr><td>Rechnungsnummer</td><td>ja</td><td>Text oder Zahl</td></tr>
+  <tr><td>Rechnungsdatum</td><td>ja</td><td>Datum, z. B. 05.03.2026</td></tr>
+  <tr><td>Leistungsdatum</td><td>ja</td><td>ein einzelner Tag, kein Zeitraum</td></tr>
+  <tr><td>Projekt, Bestellung, Ust. ID</td><td>nein</td><td>werden übernommen, wenn ausgefüllt</td></tr>
+</table>
+<h3>Die Positionen</h3>
+<ul>
+  <li>Sie stehen unter der Zeile mit den Überschriften <em>Artikelbezeichnung, Menge, Einheit, Preis/Einheit, USt. %</em>.</li>
+  <li>Die Tabelle endet an der Zeile <strong>Zwischensumme</strong>. Diese Zeile muss es geben.</li>
+  <li>Leere Zeilen zwischen den Positionen sind in Ordnung. Eine halb ausgefüllte Zeile wird gemeldet.</li>
+  <li>In der leeren Vorlage stehen vier Beispielzeilen „Testprodukt“ – bitte überschreiben oder löschen.</li>
+  <li><strong>Rabatt:</strong> als eigene Position mit negativer Menge (<code>-1</code>) oder negativem Preis (<code>-50</code>).</li>
+  <li><strong>Einheiten:</strong> Stk., Std., Tag, kg, m, psch. Andere Einheiten bitte melden, sie werden ergänzt.</li>
+</ul>
+<div class="hinweis">Nicht aus der Excel übernommen werden die Summen (das Programm rechnet selbst nach) und der
+Zahlungstext unten in der Vorlage. Auf der Rechnung steht der Text aus Ihren Firmendaten unter
+<em>Zahlungsbedingungen</em>.</div>
+<p>Speichern Sie die Excel-Datei, bevor Sie sie im Programm wählen.</p>
+
+<h2 id="ausland">6. Kunden im Ausland</h2>
+<p>Für Kunden außerhalb der EU, deren Leistungen in Deutschland nicht steuerbar sind (zum Beispiel in der Schweiz),
+wählen Sie beim Kunden den Steuerfall <strong>Ausland, nicht steuerbar</strong>. Dann gilt:</p>
+<ul>
+  <li>Alle Positionen in der Excel müssen <strong>0 %</strong> Umsatzsteuer haben.</li>
+  <li>Auf der Rechnung steht der Hinweistext aus Ihren Firmendaten (Standard: „Nicht im Inland steuerbare Leistung.“).</li>
+  <li>In Ihren Firmendaten muss das <strong>Handelsregister</strong> eingetragen sein.</li>
+</ul>
+<p>Welcher Steuerfall zutrifft, klären Sie bitte im Zweifel mit Ihrer Steuerberatung. Das Programm prüft nur, dass
+Steuersätze und Steuerfall zusammenpassen. Rechnungen an Unternehmen in anderen EU-Ländern (Reverse Charge) und
+Gutschriften kann die Testversion noch nicht.</p>
+
+<h2 id="archiv">7. Speichern, Archiv und Druck</h2>
+<p>Beim ersten Klick auf <span class="knopf">Archivieren</span> wählen Sie einmalig einen Archivordner. Danach gilt:</p>
+<ul>
+  <li>Jede Rechnung kommt in einen Unterordner nach Jahr, zum Beispiel <code>Archiv\2026\RE-2026-042_Muster-Kunde-AG.pdf</code>.</li>
+  <li>Die Datei wird <strong>schreibgeschützt</strong> abgelegt und nie überschrieben. Ist eine Rechnungsnummer schon
+      archiviert, lehnt das Programm sie ab.</li>
+  <li>In <code>archiv.csv</code> im Archivordner steht jede Rechnung mit Nummer, Datum, Kunde, Betrag, Zeitpunkt und
+      einer Prüfsumme. Die Datei lässt sich in Excel öffnen.</li>
+</ul>
+<div class="hinweis">Rechnungen müssen in Deutschland in der Regel 8 Jahre aufbewahrt werden, E-Rechnungen im
+Originalformat. Legen Sie den Archivordner deshalb dorthin, wo er regelmäßig gesichert wird, und klären Sie die
+Einzelheiten mit Ihrer Steuerberatung.</div>
+
+<h2 id="meldungen">8. Meldungen und was zu tun ist</h2>
+<p>Fehler erscheinen als rote Leiste über dem Beleg, Hinweise zum Kunden gelb unter der Kundenauswahl.</p>
+<table>
+  <tr><th>Meldung (Beispiel)</th><th>Was zu tun ist</th></tr>
+  <tr><td>Rechnungsnummer fehlt (Zelle rechts neben „Rechnungsnummer:“ ist leer).</td><td>Wert in der Excel eintragen und speichern.</td></tr>
+  <tr><td>Zeile 18: Menge fehlt.</td><td>In Zeile 18 die Menge ergänzen oder die ganze Zeile leeren.</td></tr>
+  <tr><td>Einheit „Pkt.“ ist unbekannt …</td><td>Eine bekannte Einheit verwenden oder melden.</td></tr>
+  <tr><td>„Rechnung.xlsx“ ist gerade geöffnet …</td><td>Datei in Excel schließen und erneut wählen.</td></tr>
+  <tr><td>Ende der Positionstabelle nicht gefunden …</td><td>Unter den Positionen fehlt die Zeile „Zwischensumme“.</td></tr>
+  <tr><td>… hat 19 % USt, aber … ist als „Ausland, nicht steuerbar“ …</td><td>Steuersätze in der Excel oder Steuerfall des Kunden anpassen.</td></tr>
+  <tr><td>Bitte Stammdaten prüfen: – IBAN ist ungültig.</td><td>Firma mit dem Stift-Symbol öffnen und korrigieren.</td></tr>
+  <tr><td>Kunde nicht in den Stammdaten …</td><td>Kunden mit dem Personen-Symbol anlegen.</td></tr>
+  <tr><td>Rechnung RE-… ist bereits archiviert.</td><td>Die Rechnung liegt schon im Archiv. Neue Rechnungsnummer verwenden.</td></tr>
+  <tr><td>„….pdf“ kann nicht gespeichert werden – ist die Datei noch geöffnet?</td><td>Die gleichnamige PDF im PDF-Programm schließen.</td></tr>
+</table>
+<p>Schließt sich das Programm unerwartet oder erscheint im schwarzen Fenster ein langer englischer Text, ist das ein
+Programmfehler. Bitte fotografieren Sie das schwarze Fenster ab und schicken Sie es an Felix.</p>
+
+<h2 id="daten">9. Wo Ihre Daten liegen</h2>
+<table>
+  <tr><th>Was</th><th>Wo</th></tr>
+  <tr><td>Firmen, Kunden, Einstellungen</td><td><code>%APPDATA%\ZUGFeRD\</code> (in die Adresszeile des Explorers eingeben)</td></tr>
+  <tr><td>Archivierte Rechnungen</td><td>der Archivordner, den Sie gewählt haben</td></tr>
+  <tr><td>Programm</td><td>der entpackte Ordner, z. B. <code>C:\ZUGFeRD</code></td></tr>
+</table>
+<p>Alle Daten bleiben auf Ihrem Rechner. Nur für die Straßenvorschläge fragt das Programm bei einem öffentlichen
+Adressdienst (OpenPLZ) nach Postleitzahl und Straßenanfang – ohne Namen oder Rechnungsdaten. Bitte laden Sie echte
+Rechnungen nicht in Online-Prüfportale hoch.</p>
+<p>Wenn später eine neue Programmversion kommt, ersetzen Sie einfach den Programmordner. Firmen, Kunden und das
+Archiv bleiben erhalten.</p>
+
+<h2 id="rueckmeldung">10. Was wir von Ihnen wissen möchten</h2>
+<p>Bitte erstellen Sie einige Rechnungen mit Ihren echten Excel-Dateien und achten Sie auf Folgendes:</p>
+<ul class="check">
+  <li>Stimmen alle Beträge (Positionen, Netto, Umsatzsteuer, Brutto) mit Ihrer Excel überein?</li>
+  <li>Stimmen Anschrift, Rechnungsnummer, Daten und Bankverbindung?</li>
+  <li>Gefällt Ihnen das Rechnungsbild? Fehlt etwas, das auf Ihren bisherigen Rechnungen steht (zum Beispiel ein Logo)?</li>
+  <li>Gab es Excel-Dateien, die nicht funktioniert haben? Bitte die Meldung notieren.</li>
+  <li>Waren die Meldungen verständlich und wussten Sie, was zu tun ist?</li>
+  <li>Bei Kunden im Ausland: Passt der Hinweistext?</li>
+  <li>Was war umständlich?</li>
+</ul>
+<p>Für Rückmeldungen genügen die Meldung und ein Bildschirmfoto. Echte Kundendaten müssen Sie nicht mitschicken.</p>
+
+<h3>Bekannt und geplant</h3>
+<ul>
+  <li>Versand per E-Mail aus dem Programm (der Knopf ist schon sichtbar).</li>
+  <li>Eine richtige Windows-Installation ohne schwarzes Fenster.</li>
+</ul>
+
+<h2 id="notfall">Anhang: Notfall ohne Fenster</h2>
+<p>Falls das Programmfenster einmal nicht startet, lässt sich eine Rechnung auch über die Eingabeaufforderung erzeugen.
+Das ist nur als Ausweg gedacht:</p>
+<ol>
+  <li>Im Programmordner in die Adresszeile des Explorers <code>cmd</code> eingeben und Enter drücken.</li>
+  <li>Diesen Befehl eingeben, Dateinamen und Kundennummer anpassen:
+    <br><code>uv run --no-dev zugferd-erzeugen "C:\Pfad\Rechnung.xlsx" K-1001 "C:\Pfad\RE-2026-042.pdf"</code></li>
+</ol>
+<p>Verwendet werden dieselben Firmen- und Kundendaten wie im Programm, und zwar die erste angelegte Firma. Die Prüfungen
+sind dieselben. Archivieren und Drucken gibt es auf diesem Weg nicht.</p>
+
+<footer>
+  Postleitzahlen: GeoNames (geonames.org), Lizenz CC BY 4.0 · Straßenvorschläge: OpenPLZ API ·
+  Schrift: DejaVu (freie Lizenz)
+</footer>
+
+</main>
+</body>
+</html>

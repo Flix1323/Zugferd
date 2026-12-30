@@ -41,7 +41,7 @@ FAELLE = {
 
 def java() -> str:
     for kandidat in JAVA_KANDIDATEN:
-        if kandidat and subprocess.run([kandidat, "-version"], capture_output=True).returncode == 0:
+        if kandidat and Path(kandidat).exists() and subprocess.run([kandidat, "-version"], capture_output=True).returncode == 0:
             return str(kandidat)
     sys.exit("Kein Java gefunden.")
 

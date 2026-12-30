@@ -4,9 +4,9 @@ Erzeugt aus einer Excel-Rechnung eine **ZUGFeRD-2.5.2-PDF im Profil EN 16931 (�
 PDF/A-3-Datei, die gleichzeitig ein lesbares Rechnungsbild und die maschinenlesbare XML (`factur-x.xml`)
 enthält. Empfänger können sie wie eine normale PDF öffnen, ihre Buchhaltungssoftware liest die XML.
 
-> **Stand:** Die Rechnungserzeugung ist fertig und mit dem Mustang-Validator geprüft (XML und PDF/A gültig).
-> Bedient wird sie vorerst über die **Kommandozeile**. Die Oberfläche (Flet), Archiv und Druck sind in Arbeit.
-> Für Testerinnen gibt es eine Schritt-für-Schritt-Anleitung: [`docs/ANLEITUNG_TEST.md`](docs/ANLEITUNG_TEST.md).
+> **Stand:** Testversion mit Programmfenster (Flet): Excel wählen, Kunde/Firma, erzeugen, ansehen, speichern,
+> archivieren, drucken, Stammdaten-Editor. Erzeugte Rechnungen sind mit dem Mustang-Validator geprüft (XML und PDF/A).
+> Anleitung für Anwenderinnen: [`docs/Anleitung.html`](docs/Anleitung.html).
 
 ---
 
@@ -16,13 +16,27 @@ Voraussetzung ist [uv](https://docs.astral.sh/uv/). Python 3.13 lädt uv selbst.
 
 ```bash
 uv sync
+uv run zugferd            # Programmfenster
+```
+
+Unter Windows startet ein Doppelklick auf **`ZUGFeRD starten.bat`** dasselbe (richtet uv bei Bedarf ein).
+Beim ersten Start lädt Flet sein Fensterprogramm nach (~140 MB, Internet nötig).
+
+Stammdaten zum Ausprobieren: `beispieldaten/stammdaten/*.json` nach `~/.zugferd/` (Windows: `%APPDATA%\ZUGFeRD\`)
+kopieren oder im Programm über ＋ anlegen. Eine ausgefüllte Excel liegt in `beispieldaten/rechnung_beispiel.xlsx`.
+
+### Notfall: Kommandozeile
+
+Falls das Fenster nicht startet, erzeugt derselbe Kern eine Rechnung auch ohne Oberfläche:
+
+```bash
 uv run zugferd-erzeugen beispieldaten/rechnung_beispiel.xlsx K-1001 rechnung.pdf --stammdaten beispieldaten/stammdaten
 ```
 
-Ausgabe: `rechnung.pdf geschrieben (9.327,22 EUR)`
+Argumente: Excel, Kundennummer, Ausgabedatei (wird überschrieben), optional `--stammdaten ORDNER`.
+Verwendet wird die erste Firma aus `firmen.json`. Kein Archiv, kein Druck.
 
-| Argument | Bedeutung |
-|---|---|
+---|---|
 | `xlsx` | Die Excel-Rechnung |
 | `kundennummer` | Kundennummer aus `kunden.json` |
 | `ausgabe` | Wohin die PDF geschrieben wird (wird überschrieben, falls vorhanden) |
@@ -95,7 +109,7 @@ Positionstabelle: Spalten **Artikelbezeichnung, Menge, Einheit, Preis/Einheit, U
 ### Stammdaten
 
 `firmen.json` und `kunden.json` (UTF-8). Muster liegen in [`beispieldaten/stammdaten/`](beispieldaten/stammdaten),
-alle Felder sind in der [Testanleitung](docs/ANLEITUNG_TEST.md#stammdaten-anlegen) erklärt.
+angelegt und bearbeitet werden sie im Programm (Stammdaten-Editor, siehe [Anleitung](docs/Anleitung.html#einrichten)).
 
 ---
 
@@ -150,6 +164,6 @@ Festgelegte Versionen: Python 3.13, factur-x 7.10, fpdf2 2.9.0, openpyxl 3.1.5, 
 ### Fahrplan
 
 - [x] Excel einlesen, Berechnung, Stammdaten, XML, PDF, Mustang-Prüfung
-- [ ] Speichern, Archivieren (8 Jahre, schreibgeschützt), Drucken
-- [ ] Oberfläche mit Flet: Hauptfenster, Stammdaten-Editor, PLZ-/Länderdaten
+- [x] Speichern, Archivieren (8 Jahre, schreibgeschützt), Drucken, Ansehen
+- [x] Oberfläche mit Flet: Hauptfenster, Stammdaten-Editor, PLZ-/Länderdaten, helles/dunkles Design
 - [ ] Windows-Programm (.exe)

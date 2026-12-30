@@ -163,7 +163,7 @@ async def oeffne_dialog(page: ft.Page, art: str, eintrag: Firma | Kunde | None =
         content=ft.Container(
             width=520,
             content=ft.Column(
-                [name, strasse, strassen_auswahl, ft.Row([plz, ort]), plz_auswahl, land, ust_id, email,
+                [name, ft.Row([plz, ort]), plz_auswahl, land, strasse, strassen_auswahl, ust_id, email,
                  *spezielle, meldungen],
                 scroll=ft.ScrollMode.AUTO, tight=True,
             ),

@@ -168,3 +168,16 @@ def uebernehme(eintraege: list, neu: Kunde | Firma, alt: Kunde | Firma | None = 
     if alt is not None:
         return [neu if e is alt else e for e in eintraege]
     return [*eintraege, neu]
+
+
+def naechste_kundennummer(kunden: list[Kunde]) -> str:
+    """Vorschlag: höchste vorhandene Nummer + 1 im selben Format („K-1001“ → „K-1002“), sonst „K-0001“."""
+    beste = None
+    for k in kunden:
+        if treffer := re.fullmatch(r"(.*?)(\d+)", k.kundennummer.strip()):
+            if beste is None or int(treffer[2]) > int(beste[2]):
+                beste = treffer
+    if beste is None:
+        return "K-0001"
+    praefix, zahl = beste[1], beste[2]
+    return f"{praefix}{int(zahl) + 1:0{len(zahl)}d}"

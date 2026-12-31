@@ -6,7 +6,9 @@ import zipfile
 import json
 from openpyxl.utils.exceptions import InvalidFileException
 from datetime import date, datetime
-from zugferd.modell import Rechnung, RechnungsFehler, Position
+import re
+
+from zugferd.modell import Adresse, Firma, Position, Rechnung, RechnungsFehler
 
 FELDER = {
     "nummer": ["rechnungsnummer", "rechnungsnr", "re-nr"],
@@ -131,21 +133,26 @@ def _lese_positionen(ws, stichwoerter: dict):
 
     raise RechnungsFehler("Ende der Positionstabelle nicht gefunden (Zeile „Zwischensumme“ fehlt).")
 
-def lese_rechnung(pfad: Path) -> Rechnung:
-    stichwoerter = {}
+def _oeffne(pfad: Path):
+    """Aktives Tabellenblatt; Dateiprobleme als verständlicher RechnungsFehler."""
     try:
-        wb = openpyxl.load_workbook(pfad, data_only=True)
+        return openpyxl.load_workbook(pfad, data_only=True).active
     except PermissionError:
         raise RechnungsFehler(f"„{pfad.name}“ ist gerade geöffnet. Bitte in Excel schließen und erneut versuchen.")
     except FileNotFoundError:
         raise RechnungsFehler(f"Datei nicht gefunden: {pfad}")
     except (zipfile.BadZipFile, InvalidFileException):
         raise RechnungsFehler(f"„{pfad.name}“ ist keine gültige Excel-Datei (.xlsx).")
-    ws = wb.active
-    for zeile in ws.iter_rows():
-        for zelle in zeile:
-            if isinstance(zelle.value, str):
-                stichwoerter[_normalisiere(zelle.value)] = zelle
+
+
+def _stichwoerter(ws) -> dict:
+    """{normalisierter Text: Zelle} für alle Textzellen des Blatts."""
+    return {_normalisiere(z.value): z for zeile in ws.iter_rows() for z in zeile if isinstance(z.value, str)}
+
+
+def lese_rechnung(pfad: Path) -> Rechnung:
+    ws = _oeffne(pfad)
+    stichwoerter = _stichwoerter(ws)
     nummer = _als_text(_pflichtfeld(stichwoerter, "nummer", "Rechnungsnummer"))
     rechnungsdatum = _als_datum(_pflichtfeld(stichwoerter, "rechnungsdatum", "Rechnungsdatum"), "Rechnungsdatum")
     leistungsdatum = _als_datum(_pflichtfeld(stichwoerter, "leistungsdatum", "Leistungsdatum"), "Leistungsdatum")
@@ -162,4 +169,60 @@ def lese_rechnung(pfad: Path) -> Rechnung:
         kunden_ust_id=kunden_ust_id,
         positionen=_lese_positionen(ws, stichwoerter),
         adressblock=adressblock,
+    )
+
+
+ABSENDER_FELDER = {
+    "iban": ["iban"],
+    "bic": ["bic"],
+    "bankname": ["bankname", "bank"],
+    "ust_id": ["ust. id nr.", "ust-id nr.", "ust-idnr.", "ust-id", "ust. id nr"],
+    "steuernummer": ["steuernummer", "steuer-nr.", "st.-nr."],
+}
+TRENNER = re.compile(r"\s*[•·|]\s*")
+PLZ_ORT = re.compile(r"(\d{4,5})\s+(.+)")
+
+
+def lese_absender(pfad: Path) -> Firma:
+    """Eigene Firma aus der Excel vorbelegen (für den ersten Start). Fehlendes bleibt leer.
+
+    Absenderzeile „Name • Straße • PLZ Ort“, Bank/Steuer rechts neben ihren Stichwörtern, Fußzeile mit
+    „HRB …“, „Telefon …“, E-Mail und „www…“, Zahlungstext unter „Zahlungsinformationen“.
+    """
+    ws = _oeffne(pfad)
+    stichwoerter = _stichwoerter(ws)
+    texte = [str(z.value).strip() for zeile in ws.iter_rows() for z in zeile if isinstance(z.value, str)]
+
+    def rechts_von(feld: str) -> str:
+        for alias in ABSENDER_FELDER[feld]:
+            if alias in stichwoerter:
+                return _als_text(stichwoerter[alias].offset(column=1).value) or ""
+        return ""
+
+    def erster(bedingung) -> str:
+        return next((t for t in texte if bedingung(t)), "")
+
+    name = strasse = plz = ort = ""
+    for text in texte:                                   # Absenderzeile: mind. 3 Teile, der letzte ist „PLZ Ort“
+        teile = TRENNER.split(text)
+        if len(teile) >= 3 and (treffer := PLZ_ORT.fullmatch(teile[-1])):
+            name, strasse, (plz, ort) = teile[0], teile[-2], treffer.groups()
+            break
+
+    telefon = erster(lambda t: re.match(r"(?i)tel(efon|\.)?\b", t))
+    zahlungstext = ""
+    if "zahlungsinformationen" in stichwoerter:
+        zahlungstext = _als_text(stichwoerter["zahlungsinformationen"].offset(row=1).value) or ""
+    tage = re.search(r"(\d+)\s*Tag", zahlungstext)
+
+    return Firma(
+        name=name, adresse=Adresse(strasse, plz, ort), iban=rechts_von("iban"),
+        bankname=rechts_von("bankname"), bic=rechts_von("bic"),
+        ust_id=rechts_von("ust_id") or None, steuernummer=rechts_von("steuernummer") or None,
+        handelsregister=erster(lambda t: re.match(r"HR[AB]\b", t)) or None,
+        telefon=re.sub(r"(?i)^tel(efon|\.)?:?\s*", "", telefon),
+        email=erster(lambda t: re.fullmatch(r"\S+@\S+\.\S+", t)),
+        web=erster(lambda t: t.lower().startswith(("www.", "http"))),
+        zahlungsbedingungen=zahlungstext,
+        zahlungsziel_tage=int(tage[1]) if tage else 14,
     )

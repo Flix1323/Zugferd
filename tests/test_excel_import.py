@@ -1,11 +1,12 @@
 from datetime import date
+from pathlib import Path
 from decimal import Decimal
 
 import openpyxl
 import pytest
 
 from hilfen import fuelle_vorlage
-from zugferd.excel_import import lese_rechnung
+from zugferd.excel_import import lese_absender, lese_rechnung
 from zugferd.modell import Position, RechnungsFehler
 
 
@@ -153,3 +154,45 @@ def test_keine_excel_datei(tmp_path):
     pfad.write_text("das ist keine Excel-Datei")
     with pytest.raises(RechnungsFehler, match="keine gültige Excel-Datei"):
         lese_rechnung(pfad)
+
+
+
+# ---------- Eigene Firma aus der Excel (für den ersten Start) ----------
+
+def test_absender_aus_vorlage():
+    f = lese_absender(Path("beispieldaten/rechnung_vorlage.xlsx"))
+    assert f.name == "Beispiel Handels GmbH"
+    assert (f.adresse.strasse, f.adresse.plz, f.adresse.ort, f.adresse.land) == ("Beispielweg 1", "12345", "Beispielstadt", "DE")
+    assert f.handelsregister.startswith("HRB 12345") and "Amtsgericht Beispielstadt" in f.handelsregister
+    assert (f.telefon, f.email, f.web) == ("01234 567890", "info@beispiel.invalid", "www.beispiel.invalid")
+    assert f.zahlungsbedingungen.startswith("Bitte überweisen Sie den Endbetrag innerhalb von 10 Tagen")
+    assert f.zahlungsziel_tage == 10
+    assert (f.iban, f.ust_id, f.steuernummer) == ("", None, None)     # in der Vorlage leer
+
+
+def test_absender_bankdaten_rechts_neben_stichwort(tmp_path):
+    pfad = fuelle_vorlage(tmp_path / "r.xlsx")
+    wb = openpyxl.load_workbook(pfad)
+    ws = wb.active
+    ws["D33"], ws["F33"] = "DE02 1203 0000 0000 2020 51", "DE136695976"          # IBAN:, USt. ID Nr.:
+    ws["B34"], ws["D34"], ws["F34"] = "Beispielbank", "BYLADEM1001", "201/113/40209"   # Bankname:, BIC:, Steuernummer:
+    wb.save(pfad)
+    f = lese_absender(pfad)
+    assert (f.iban, f.ust_id, f.bankname, f.bic, f.steuernummer) == (
+        "DE02 1203 0000 0000 2020 51", "DE136695976", "Beispielbank", "BYLADEM1001", "201/113/40209")
+
+
+def test_absender_ohne_angaben_gibt_leere_firma(tmp_path):
+    pfad = tmp_path / "leer.xlsx"
+    wb = openpyxl.Workbook()
+    wb.active["A1"] = "irgendwas"
+    wb.save(pfad)
+    f = lese_absender(pfad)
+    assert f.name == "" and f.adresse.plz == "" and f.zahlungsziel_tage == 14
+
+
+def test_absender_kaputte_datei(tmp_path):
+    pfad = tmp_path / "kaputt.xlsx"
+    pfad.write_text("keine Excel")
+    with pytest.raises(RechnungsFehler, match="keine gültige Excel-Datei"):
+        lese_absender(pfad)

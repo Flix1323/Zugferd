@@ -12,12 +12,12 @@ STEUERFALL_TEXT = {"inland": "Inland", "ausland_nicht_steuerbar": "Ausland, nich
 
 
 async def oeffne_dialog(page: ft.Page, art: str, eintrag: Firma | Kunde | None = None,
-                        vorlage: Kunde | None = None,
+                        vorlage: Firma | Kunde | None = None,
                         beim_speichern: Callable[[Firma | Kunde], None] = lambda neu: None) -> Firma | Kunde | None:
     """Formular für art = "kunde" | "firma". Gibt den gespeicherten Eintrag zurück, bei Abbruch None.
 
     eintrag:        vorhandener Eintrag zum Bearbeiten (None = neu anlegen)
-    vorlage:        Vorbelegung für einen neuen Kunden (aus dem Excel-Adressblock)
+    vorlage:        Vorbelegung für einen neuen Eintrag (aus der Excel)
     beim_speichern: wird mit dem geprüften Eintrag aufgerufen und speichert ihn; ein RechnungsFehler
                     daraus (z. B. doppelte Kundennummer) erscheint im Dialog, der dann offen bleibt.
     """
@@ -40,7 +40,7 @@ async def oeffne_dialog(page: ft.Page, art: str, eintrag: Firma | Kunde | None =
                        options=[ft.DropdownOption(key=iso, text=landname) for landname, iso in laender()])
     plz_auswahl = ft.Row(wrap=True)        # Knöpfe, wenn eine PLZ zu mehreren Orten passt
     strassen_auswahl = ft.Row(wrap=True)   # Straßenvorschläge von OpenPLZ
-    ust_id = feld("USt-ID", "ust_id")
+    ust_id = feld("USt-ID", "ust_id", helper="USt-ID oder Steuernummer ist Pflicht" if not kunde_art else "optional")
     email = feld("E-Mail", "email")
     meldungen = ft.Text(color=ft.Colors.RED)
 
@@ -51,7 +51,7 @@ async def oeffne_dialog(page: ft.Page, art: str, eintrag: Firma | Kunde | None =
                                  options=[ft.DropdownOption(key=k, text=t) for k, t in STEUERFALL_TEXT.items()])
         spezielle = [kundennummer, ansprechpartner, steuerfall]
     else:
-        steuernummer = feld("Steuernummer", "steuernummer")
+        steuernummer = feld("Steuernummer", "steuernummer", helper="USt-ID oder Steuernummer ist Pflicht")
         handelsregister = feld("Handelsregister", "handelsregister", hint_text="z. B. HRB 12345 · Amtsgericht …")
         geschaeftsfuehrer = feld("Geschäftsführer", "geschaeftsfuehrer")
         telefon = feld("Telefon", "telefon")

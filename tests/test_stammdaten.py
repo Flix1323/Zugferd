@@ -13,6 +13,7 @@ from zugferd.stammdaten import (
     lade_einstellungen,
     lade_firmen,
     lade_kunden,
+    naechste_kundennummer,
     pruefe_firma,
     pruefe_kunde,
     pruefe_vor_erzeugung,
@@ -280,3 +281,18 @@ def test_uebernehme_doppelter_firmenname():
     with pytest.raises(RechnungsFehler, match="A GmbH"):
         uebernehme(liste, firma(name="A GmbH"))
     assert uebernehme(liste, firma(name="A GmbH", web="neu"), alt=liste[0])[0].web == "neu"
+
+
+
+# ---------- Vorschlag für die nächste Kundennummer ----------
+
+@pytest.mark.parametrize("vorhanden, erwartet", [
+    ([], "K-0001"),
+    (["K-1001", "K-2"], "K-1002"),              # höchste Zahl + 1, Format des höchsten Eintrags
+    (["K-0009"], "K-0010"),                     # führende Nullen bleiben
+    (["10023", "9"], "10024"),
+    (["Müller", "K-5"], "K-6"),                 # Nummern ohne Zahl werden übersprungen
+    (["Müller"], "K-0001"),
+])
+def test_naechste_kundennummer(vorhanden, erwartet):
+    assert naechste_kundennummer([kunde(kundennummer=n) for n in vorhanden]) == erwartet

@@ -1,4 +1,6 @@
 """Hauptfenster: Excel wählen, Kunde/Firma wählen, erzeugen, speichern, archivieren, drucken."""
+import asyncio
+import dataclasses
 import tempfile
 from pathlib import Path
 
@@ -6,11 +8,11 @@ import flet as ft
 
 from zugferd.ablage import archiviere, dateiname, drucke, oeffne, speichere
 from zugferd.erzeugen import _euro, erzeuge
-from zugferd.excel_import import lese_rechnung
-from zugferd.modell import RechnungsFehler
+from zugferd.excel_import import lese_absender, lese_rechnung
+from zugferd.modell import Firma, Kunde, RechnungsFehler
 from zugferd.stammdaten import (adress_abweichungen, aus_adressblock, datenordner, finde_kunde, lade_einstellungen,
-                                lade_firmen, lade_kunden, speichere_einstellungen, speichere_firmen,
-                                speichere_kunden, uebernehme)
+                                lade_firmen, lade_kunden, naechste_kundennummer, speichere_einstellungen,
+                                speichere_firmen, speichere_kunden, uebernehme)
 from zugferd.ui.stammdaten_dialog import oeffne_dialog
 
 # Farbrollen – je Rolle ein Wert für hell und einer für dunkel, Flet wechselt beim Umschalten automatisch
@@ -61,7 +63,7 @@ async def main(page: ft.Page):
     firmen = lade_firmen(ordner)
     einstellungen = lade_einstellungen(ordner)
     ergebnis = {}  # nach dem Erzeugen: {"rechnung": …, "summen": …, "pdf": …}
-    excel = {}  # nach dem Einlesen: {"adressblock": [...]}
+    excel = {}  # nach dem Einlesen: {"pfad": Path, "adressblock": [...], "kunden_ust_id": str | None}
 
     picker = ft.FilePicker()
     page.services.append(picker)
@@ -79,7 +81,7 @@ async def main(page: ft.Page):
     firma_auswahl = ft.Dropdown(
         label="Eigene Firma",
         options=firmen_optionen(),
-        value=einstellungen.get("gemerkte_firma"),
+        value=einstellungen.get("gemerkte_firma") or (firmen[0].name if len(firmen) == 1 else None),
         expand=True,
         bgcolor=BELEG,
     )
@@ -181,16 +183,27 @@ async def main(page: ft.Page):
         excel_feld.value = dateien[0].path
         try:
             r = lese_rechnung(Path(dateien[0].path))
-            excel["adressblock"] = r.adressblock
-            if r.adressblock and (treffer := finde_kunde(kunden, r.adressblock[0])):
-                kunde_auswahl.value = treffer.kundennummer
-                zeige_adresshinweis()
-            else:
-                hinweis.value = "Kunde nicht in den Stammdaten. Mit dem Personen-Symbol neben „Kunde“ anlegen – die Anschrift aus der Excel wird übernommen."
         except RechnungsFehler as fehler:
             zeige(str(fehler), ft.Colors.RED)
+            pruefe_knoepfe()
+            page.update()
+            return
+        excel.update(pfad=Path(dateien[0].path), adressblock=r.adressblock, kunden_ust_id=r.kunden_ust_id)
+        treffer = finde_kunde(kunden, r.adressblock[0]) if r.adressblock else None
+        if treffer:
+            kunde_auswahl.value = treffer.kundennummer
+            zeige_adresshinweis()
         pruefe_knoepfe()
         page.update()
+        # Erster Start bzw. neuer Kunde: Formulare gleich vorausgefüllt aus der Excel öffnen
+        if not firmen:
+            await firma_dialog(neu=True)
+        if not treffer:
+            await kunde_dialog(neu=True)
+            if not kunde_auswahl.value:
+                hinweis.value = ("Kunde nicht in den Stammdaten. Mit dem Personen-Symbol neben „Kunde“ anlegen – "
+                                 "die Anschrift aus der Excel wird übernommen.")
+                page.update()
 
     def auswahl_geaendert(e) -> None:
         """Kunde oder Firma geändert → Knöpfe prüfen, gemerkte Firma speichern."""
@@ -231,10 +244,19 @@ async def main(page: ft.Page):
     erzeugen_knopf.on_click = erzeugen
 
     # ---------- Stammdaten-Dialog ----------
-    async def kunde_dialog(neu: bool) -> None:
-        """Kunden anlegen (vorbelegt aus der Excel) oder den gewählten bearbeiten."""
-        alt = None if neu else next((k for k in kunden if k.kundennummer == kunde_auswahl.value), None)
-        vorlage = aus_adressblock(excel["adressblock"]) if neu and excel.get("adressblock") else None
+    async def kunde_dialog(neu: bool, alt: Kunde | None = None, auswaehlen: bool = True) -> None:
+        """Kunden anlegen (vorbelegt aus der Excel) oder bearbeiten – ohne alt den gewählten.
+
+        auswaehlen=False (aus der Übersicht): die Auswahl im Hauptfenster nur nachziehen, wenn genau dieser
+        Kunde gewählt war, z. B. weil sich seine Kundennummer geändert hat.
+        """
+        if not neu and alt is None:
+            alt = next((k for k in kunden if k.kundennummer == kunde_auswahl.value), None)
+        vorlage = None
+        if neu and excel.get("adressblock"):
+            vorlage = dataclasses.replace(aus_adressblock(excel["adressblock"]),
+                                          kundennummer=naechste_kundennummer(kunden),
+                                          ust_id=excel.get("kunden_ust_id"))
 
         def speichern(k) -> None:
             nonlocal kunden                       # das kunden aus main neu zuweisen, nicht ein lokales anlegen
@@ -244,8 +266,10 @@ async def main(page: ft.Page):
 
         gespeichert = await oeffne_dialog(page, "kunde", alt, vorlage=vorlage, beim_speichern=speichern)
         if gespeichert:
+            war_gewaehlt = alt is not None and kunde_auswahl.value == alt.kundennummer
             kunde_auswahl.options = kunden_optionen()
-            kunde_auswahl.value = gespeichert.kundennummer
+            if auswaehlen or war_gewaehlt:
+                kunde_auswahl.value = gespeichert.kundennummer
             auswahl_geaendert(None)               # Knöpfe, Adresshinweis, altes Ergebnis verwerfen
 
     async def kunde_neu(e) -> None:
@@ -254,8 +278,16 @@ async def main(page: ft.Page):
     async def kunde_aendern(e) -> None:
         await kunde_dialog(neu=False)
 
-    async def firma_dialog(neu: bool) -> None:
-        alt = None if neu else next((f for f in firmen if f.name == firma_auswahl.value), None)
+    async def firma_dialog(neu: bool, alt: Firma | None = None, auswaehlen: bool = True) -> None:
+        """Firma anlegen (vorbelegt aus der gewählten Excel) oder bearbeiten – ohne alt die gewählte."""
+        if not neu and alt is None:
+            alt = next((f for f in firmen if f.name == firma_auswahl.value), None)
+        vorlage = None
+        if neu and excel.get("pfad"):
+            try:
+                vorlage = lese_absender(excel["pfad"])
+            except RechnungsFehler:
+                pass                                  # dann eben ein leeres Formular
 
         def speichern(f) -> None:
             nonlocal firmen                       # das firmen aus main neu zuweisen, nicht ein lokales anlegen
@@ -263,10 +295,12 @@ async def main(page: ft.Page):
             speichere_firmen(ordner, liste)
             firmen = liste                        # erst nach erfolgreichem Speichern übernehmen
 
-        gespeichert = await oeffne_dialog(page, "firma", alt, beim_speichern=speichern)
+        gespeichert = await oeffne_dialog(page, "firma", alt, vorlage=vorlage, beim_speichern=speichern)
         if gespeichert:
+            war_gewaehlt = alt is not None and firma_auswahl.value == alt.name
             firma_auswahl.options = firmen_optionen()
-            firma_auswahl.value = gespeichert.name
+            if auswaehlen or war_gewaehlt or len(firmen) == 1:
+                firma_auswahl.value = gespeichert.name
             auswahl_geaendert(None)               # Knöpfe, gemerkte Firma, altes Ergebnis verwerfen
 
     async def firma_neu(e) -> None:
@@ -274,6 +308,98 @@ async def main(page: ft.Page):
 
     async def firma_aendern(e) -> None:
         await firma_dialog(neu=False)
+
+    # ---------- Übersicht: alle Kunden und Firmen verwalten ----------
+    def loesche_kunde(k: Kunde) -> None:
+        nonlocal kunden
+        liste = [x for x in kunden if x is not k]
+        speichere_kunden(ordner, liste)
+        kunden = liste
+        kunde_auswahl.options = kunden_optionen()
+        if kunde_auswahl.value == k.kundennummer:
+            kunde_auswahl.value = None
+        auswahl_geaendert(None)
+
+    def loesche_firma(f: Firma) -> None:
+        nonlocal firmen
+        liste = [x for x in firmen if x is not f]
+        speichere_firmen(ordner, liste)
+        firmen = liste
+        firma_auswahl.options = firmen_optionen()
+        if firma_auswahl.value == f.name:
+            firma_auswahl.value = None            # auswahl_geaendert vergisst dann auch die gemerkte Firma
+        auswahl_geaendert(None)
+
+    async def bestaetigt(frage: str) -> bool:
+        """Kleiner Ja/Nein-Dialog über der Übersicht."""
+        antwort: asyncio.Future = asyncio.get_running_loop().create_future()
+        page.show_dialog(ft.AlertDialog(
+            modal=True, title=ft.Text(frage),
+            content=ft.Text("Bereits erzeugte und archivierte Rechnungen bleiben unverändert."),
+            actions=[ft.TextButton("Abbrechen", on_click=lambda e: antwort.set_result(False)),
+                     ft.FilledButton("Löschen", icon=ft.Icons.DELETE_OUTLINE, bgcolor=FEHLER,
+                                     on_click=lambda e: antwort.set_result(True))]))
+        ergebnis_ja = await antwort
+        page.pop_dialog()
+        return ergebnis_ja
+
+    async def uebersicht(e) -> None:
+        """Liste aller Kunden und eigenen Firmen: anlegen, bearbeiten, löschen."""
+        liste = ft.Column(scroll=ft.ScrollMode.AUTO, spacing=0, expand=True)
+        geschlossen: asyncio.Future = asyncio.get_running_loop().create_future()
+
+        async def ausfuehren(aktion) -> None:   # nach jeder Änderung die Liste neu zeichnen
+            await aktion()
+            neu_zeichnen()
+
+        async def kunde_loeschen(k: Kunde) -> None:
+            if await bestaetigt(f"Kunden „{k.name}“ löschen?"):
+                loesche_kunde(k)
+
+        async def firma_loeschen(f: Firma) -> None:
+            if await bestaetigt(f"Firma „{f.name}“ löschen?"):
+                loesche_firma(f)
+
+        def eintrag(symbol, titel: str, untertitel: str, bearbeiten, loeschen) -> ft.ListTile:
+            return ft.ListTile(
+                leading=ft.Icon(symbol, color=TINTE), title=ft.Text(titel), subtitle=ft.Text(untertitel, color=LEISE),
+                trailing=ft.Row([ft.IconButton(ft.Icons.EDIT_OUTLINED, tooltip="Bearbeiten",
+                                               on_click=lambda e: page.run_task(ausfuehren, bearbeiten)),
+                                 ft.IconButton(ft.Icons.DELETE_OUTLINE, tooltip="Löschen", icon_color=FEHLER,
+                                               on_click=lambda e: page.run_task(ausfuehren, loeschen))],
+                                tight=True))
+
+        def abschnitt(titel: str, knopf_text: str, neu) -> ft.Row:
+            return ft.Row([ft.Text(titel, size=15, weight=ft.FontWeight.W_600, color=TINTE, expand=True),
+                           ft.TextButton(knopf_text, icon=ft.Icons.ADD,
+                                         on_click=lambda e: page.run_task(ausfuehren, neu))])
+
+        def neu_zeichnen() -> None:
+            # k=k / f=f: den Wert pro Durchlauf festhalten (sonst bearbeiten alle Knöpfe den letzten Eintrag)
+            kunden_zeilen = [eintrag(ft.Icons.PERSON_OUTLINE, k.name,
+                                     f"{k.kundennummer} – {k.adresse.plz} {k.adresse.ort}",
+                                     lambda k=k: kunde_dialog(neu=False, alt=k, auswaehlen=False),
+                                     lambda k=k: kunde_loeschen(k)) for k in kunden]
+            firmen_zeilen = [eintrag(ft.Icons.STORE_OUTLINED, f.name, f"{f.adresse.plz} {f.adresse.ort}",
+                                     lambda f=f: firma_dialog(neu=False, alt=f, auswaehlen=False),
+                                     lambda f=f: firma_loeschen(f)) for f in firmen]
+            liste.controls = [
+                abschnitt(f"Kunden ({len(kunden)})", "Neuer Kunde", lambda: kunde_dialog(neu=True, auswaehlen=False)),
+                *(kunden_zeilen or [ft.Text("Noch keine Kunden angelegt.", color=LEISE)]),
+                ft.Divider(color=LINIE),
+                abschnitt(f"Eigene Firmen ({len(firmen)})", "Neue Firma",
+                          lambda: firma_dialog(neu=True, auswaehlen=False)),
+                *(firmen_zeilen or [ft.Text("Noch keine Firma angelegt.", color=LEISE)]),
+            ]
+            page.update()
+
+        neu_zeichnen()
+        page.show_dialog(ft.AlertDialog(
+            title=ft.Text("Kunden und Firmen"),
+            content=ft.Container(liste, width=600, height=480),
+            actions=[ft.TextButton("Schließen", on_click=lambda e: geschlossen.set_result(None))]))
+        await geschlossen
+        page.pop_dialog()
 
     # ---------- Aktionen ----------
 
@@ -339,6 +465,8 @@ async def main(page: ft.Page):
     page.add(
         ft.Column([
             ft.Row([ft.Text("ZUGFeRD-Rechnung", size=22, weight=ft.FontWeight.W_700, color=TINTE, expand=True),
+                    ft.IconButton(ft.Icons.CONTACTS_OUTLINED, tooltip="Kunden und Firmen verwalten",
+                                  on_click=uebersicht),
                     modus_knopf]),
             schritt(1, "Excel-Rechnung", ft.Row([excel_feld, excel_knopf])),
             schritt(2, "Empfänger und Absender",
